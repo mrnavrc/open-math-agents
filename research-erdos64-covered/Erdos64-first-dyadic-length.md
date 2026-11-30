@@ -1,0 +1,9 @@
+# The first power-of-two cycle can be arbitrarily long
+
+For every integer $M\ge 5$, there is a connected finite simple cubic graph in which the vertices are partitioned into pentagons and every simple cycle other than those pentagons has length greater than $M$. Consequently the least power-of-two cycle length is unbounded even within the class covered by the pentagon theorem.
+
+**Construction.** Choose an integer $g$ with $2g>M$. Take a finite connected simple 5-regular graph $H$ of girth at least $g$, using the high-girth regular graph theorem of Erdős and Sachs. For each vertex $v$ of $H$, create a pentagon $P_v$ and pair its five vertices bijectively with the five incident edges of $v$. For each edge $uv$ of $H$, join its two assigned vertices in $P_u$ and $P_v$. Each new vertex has two neighbors on its pentagon and one outside. The resulting graph is connected, simple and cubic. [Erdős and Sachs, 1963, §I](https://www.renyi.hu/~p_erdos/1963-16.pdf)
+
+**Cycle lengths.** Consider any simple cycle using an edge between pentagons. Contract the pentagons and list the edges between them in the order the cycle traverses them. They form a nonempty closed trail in $H$. Its edges are distinct because each comes from a distinct edge of the original cycle. A nonempty closed trail contains a simple cycle, so it traverses at least $g$ edges. Between any two consecutive edges of this trail, including the last and first, the original cycle uses at least one pentagon edge, since a pentagon vertex has only one edge leaving its pentagon. The original cycle therefore has length at least $2g>M$. A simple cycle wholly inside a pentagon has length five.
+
+The pentagon-covered cubic theorem supplies a power-of-two cycle in each of these graphs. Since five is not a power of two, its length must exceed $M$. This extremal construction has a written proof. The separate Lean certificate establishes the existence of the power-of-two cycle.
