@@ -1,0 +1,4371 @@
+import OMAReductions.R_Erdos64_erdos_64_R2_H1_R1_H1_R1_H1_R2_H3_R2_H2_R1_H2_R1
+import Mathlib
+
+/-! Ordinary triangles of isolated pentagons are pairwise disjoint and can be marked on free edges in a labeled cubic layout. -/
+
+namespace Erdos64HexagonFactor
+open SimpleGraph Finset Function
+
+/-- A finite ring of distinct vertices gives a copy of the corresponding cycle. -/
+theorem cycle_of_ring {V : Type*} (G : SimpleGraph V) (l : List V)
+    (large : 3 ≤ l.length) (distinct : l.Nodup) (path : l.IsChain G.Adj)
+    (close : ∀ h : l ≠ [], G.Adj (l.getLast h) (l.head h)) : cycleGraph l.length ⊑ G := by
+  let : NeZero l.length := ⟨by omega⟩
+  have pos : 1 < l.length := by omega
+  have next (i : Fin l.length) : G.Adj (l.get i) (l.get (i+1)) := by
+    have val : (i+1 : Fin l.length).val = (i.val+1) % l.length := by
+      rw [Fin.val_add,Fin.val_one',Nat.mod_eq_of_lt pos]
+    by_cases inside : i.val+1 < l.length
+    · have eq : (i+1 : Fin l.length).val = i.val+1 := val.trans (Nat.mod_eq_of_lt inside)
+      simpa only [List.get_eq_getElem,eq] using path.getElem i.val inside
+    · have last : i.val=l.length-1 := by omega
+      have start : (i+1 : Fin l.length).val = 0 := by rw [val,show i.val+1=l.length by omega,Nat.mod_self]
+      have h := close (List.length_pos_iff.mp (by omega))
+      simpa only [List.get_eq_getElem,last,start,List.head_eq_getElem,List.getLast_eq_getElem] using h
+  refine ⟨⟨⟨l.get,?_⟩,distinct.injective_get⟩⟩
+  intro i j adj
+  have diff : i-j=1 ∨ j-i=1 := by
+    simpa only [Fin.ext_iff,Fin.val_one',Nat.mod_eq_of_lt pos] using cycleGraph_adj'.mp adj
+  rcases diff with h | h
+  · have eq : i=j+1 := by simpa [add_comm] using sub_eq_iff_eq_add.mp h
+    simpa only [eq] using (next j).symm
+  · have eq : j=i+1 := by simpa [add_comm] using sub_eq_iff_eq_add.mp h
+    simpa only [eq] using next i
+
+/-- Join pairwise vertex-disjoint paths around a cycle of blocks. The length
+is the sum of the block vertex counts, including singleton closing blocks. -/
+theorem glue_blocks {V : Type*} (G : SimpleGraph V) {n : ℕ} [NeZero n]
+    (block : Fin n → List V) (nonempty : ∀ i, block i ≠ [])
+    (unique : ∀ i, (block i).Nodup) (within : ∀ i, (block i).IsChain G.Adj)
+    (apart : ∀ i j, i≠j → (block i).Disjoint (block j))
+    (link : ∀ i, G.Adj ((block i).getLast (nonempty i)) ((block (i+1)).head (nonempty _)))
+    (large : 3 ≤ ∑ i, (block i).length) : cycleGraph (∑ i, (block i).length) ⊑ G := by
+  classical
+  let l := List.ofFn block
+  have nz : n ≠ 0 := NeZero.ne n
+  have hl : l ≠ [] := by simp [l,nz]
+  have hn : [] ∉ l := by simpa [l,List.mem_ofFn] using (show ∀ i, ¬ block i=[] from nonempty)
+  have len : l.flatten.length = ∑ i, (block i).length := by
+    simp [l,List.length_flatten,List.sum_ofFn,Function.comp_def]
+  rw [← len] at large ⊢
+  apply cycle_of_ring G _ large
+  · apply List.nodup_flatten.mpr
+    refine ⟨?_,List.pairwise_ofFn.mpr (fun {_ _} h => apart _ _ (ne_of_lt h))⟩
+    simpa [l,List.mem_ofFn] using unique
+  · apply (List.isChain_flatten hn).mpr
+    refine ⟨?_,List.isChain_ofFn.mpr ?_⟩
+    · simpa [l,List.mem_ofFn] using within
+    · intro i hi x hx y hy
+      let a : Fin n := ⟨i,by omega⟩
+      let b : Fin n := ⟨i+1,hi⟩
+      have next : a+1=b := Fin.ext (by simp [a,b,Fin.val_add,Nat.mod_eq_of_lt hi, Nat.mod_eq_of_lt (show 1<n by omega)])
+      change x ∈ (block a).getLast? at hx
+      change y ∈ (block b).head? at hy
+      simp only [List.getLast?_eq_some_getLast (nonempty a),Option.mem_some_iff] at hx
+      simp only [List.head?_eq_some_head (nonempty b),Option.mem_some_iff] at hy
+      subst x; subst y
+      simpa [next] using link a
+  · intro h
+    let last : Fin n := ⟨n-1,by omega⟩
+    have wrap : last+1=0 := by
+      apply Fin.ext
+      simp [last,Fin.val_add,Nat.add_mod_mod,show n-1+1=n by omega]
+    have lastEq : l.getLast hl = block last := by simp [l,List.getLast_eq_getElem,last]
+    have headEq : l.head hl = block 0 := by simp [l,List.head_eq_getElem]
+    rw [List.head_flatten_eq_head_head h (headEq ▸ nonempty 0),List.getLast_flatten_eq_getLast_getLast h (lastEq ▸ nonempty last)]
+    simpa [lastEq,headEq,wrap] using link last
+
+end Erdos64HexagonFactor
+
+namespace Erdos64DyadFactor
+open SimpleGraph Function Finset Erdos64HexagonFactor
+
+inductive Node where
+  | mid
+  | pole (endBit : Bool)
+  | side (wing endBit : Bool)
+  deriving DecidableEq
+
+open Node
+abbrev Port := Option (Bool × Bool)
+
+def port : Port → Node
+  | none => mid
+  | some (w,b) => side w b
+
+/-- The two poles are joined by one two-edge arm and two three-edge arms. -/
+def Edge : Node → Node → Prop
+  | mid,pole _ | pole _,mid => True
+  | pole a,side _ b | side _ b,pole a => a=b
+  | side w a,side z b => w=z ∧ a≠b
+  | _,_ => False
+
+/-- Count the vertices of the internal path. This accounts for the edge
+to the next piece when the paths are joined around a cycle. -/
+def Route (a b : Port) (n : ℕ) :=
+  ∃ l : List Node, l.length=n ∧ l.Nodup ∧ l.IsChain Edge ∧
+    l.head?=some (port a) ∧ l.getLast?=some (port b)
+
+def Regular (a b : Port) := a=none ∧ b≠none ∨ b=none ∧ a≠none
+
+end Erdos64DyadFactor
+
+namespace Erdos64MixedSpectrum
+
+/-- a adjacent pentagon turns, b nonadjacent pentagon turns, d central dyad turns. -/
+def lo (a b d : ℕ) := 2*a + 3*b + 3*d
+def hi (a b d : ℕ) := 5*a + 4*b + 7*d
+
+def Attain (a b d n : ℕ) : Prop :=
+  ∃ x ≤ a+d, ∃ y ≤ b+d, lo a b d + 3*x + y = n
+
+def Fits (a b d n : ℕ) : Prop :=
+  lo a b d ≤ n ∧ n ≤ hi a b d ∧ (2 ≤ b+d ∨ (n-lo a b d)%3 ≤ b+d)
+
+theorem realize {a b d n : ℕ} (fit : Fits a b d n) : Attain a b d n := by
+  obtain ⟨lower,upper,unit⟩ := fit
+  let z := n-lo a b d
+  let x := min (a+d) (z/3)
+  refine ⟨x,min_le_left ..,z-3*x,?_,?_⟩ <;>
+    dsimp [x,z,lo,hi] at * <;> omega
+
+private theorem dyadic_interval (l u : ℕ) (hl : 4 ≤ l) (wide : 2*l ≤ u) :
+    ∃ k : ℕ,2 ≤ k ∧ l ≤ 2^k ∧ 2^k ≤ u := by
+  let k := (l-1).log2
+  have nz : l-1 ≠ 0 := by omega
+  have lower : 2^k ≤ l-1 := (Nat.le_log2 nz).mp le_rfl
+  have upper : l-1 < 2^(k+1) := (Nat.log2_lt nz).mp (Nat.lt_succ_self _)
+  have one : 1 ≤ k := (Nat.le_log2 nz).mpr (by norm_num; omega)
+  exact ⟨k+1,by omega,by omega,by rw [pow_succ]; omega⟩
+
+/-- The clock ignores dyads. The closing pentagon, if present, can add
+one distance-two turn to the scheduled count. -/
+theorem clock_bounds (start p : ℕ) :
+    p/4 ≤ (start+p)/4-start/4 ∧ (start+p)/4-start/4 ≤ (p+3)/4 := by omega
+
+/-- The two obstructions with a pentagon as closing piece have exactly one dyad. -/
+theorem pentagon_closing {a b d : ℕ} (pent : 1 ≤ a+b) (length : 2 ≤ a+b+d)
+    (clockLo : (a+b-1)/4 ≤ b) (clockHi : b ≤ (a+b+2)/4+1)
+    (pure : d=0 → a+b≠3 ∧ a+b≠5)
+    (triangle : ¬(a=0 ∧ b=2 ∧ d=1)) (five : ¬(a=4 ∧ b=0 ∧ d=1)) :
+    ∃ k : ℕ,2 ≤ k ∧ Attain a b d (2^k) := by
+  by_cases wide : 2*lo a b d ≤ hi a b d ∧ 2 ≤ b+d
+  · obtain ⟨k,hk,l,u⟩ := dyadic_interval _ _ (by dsimp [lo];omega) wide.1
+    exact ⟨k,hk,realize ⟨l,u,.inl wide.2⟩⟩
+  have near : Fits a b d 4 ∨ Fits a b d 8 ∨ Fits a b d 16 ∨
+      Fits a b d 32 ∨ Fits a b d 64 := by
+    dsimp [Fits,lo,hi] at *
+    by_cases dense : 2 ≤ b+d
+    · simp only [dense,true_or,and_true] at *
+      omega
+    · have small : b=0 ∨ b=1 := by omega
+      have dw : d=0 ∨ d=1 := by omega
+      rcases small with rfl|rfl <;> rcases dw with rfl|rfl <;> simp_all <;> omega
+  rcases near with h|h|h|h|h
+  exacts [⟨2,by decide,realize h⟩,⟨3,by decide,realize h⟩,⟨4,by decide,realize h⟩,
+    ⟨5,by decide,realize h⟩,⟨6,by decide,realize h⟩]
+
+inductive ClosingDyad where
+  | middle | sameArm | samePole | diagonal
+  deriving DecidableEq
+
+/-- Contributions with explicit routes in the two arms and the central path. -/
+def ClosingDyad.cost : ClosingDyad → ℕ → Prop
+  | .middle,n => n=3 ∨ n=4 ∨ n=6 ∨ n=7
+  | .sameArm,n => n=2 ∨ n=5 ∨ n=6
+  | .samePole,n => n=3 ∨ n=5 ∨ n=6
+  | .diagonal,n => n=4 ∨ n=5 ∨ n=7
+
+private theorem closing_ends (C : ClosingDyad) : ∃ s t : ℕ,
+    2 ≤ s ∧ s ≤ 4 ∧ C.cost s ∧ 6 ≤ t ∧ t ≤ 7 ∧ C.cost t := by
+  cases C
+  exacts [⟨3,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr (Or.inl rfl))⟩,
+    ⟨2,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩,
+    ⟨3,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩,
+    ⟨4,7,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩]
+
+def ShiftFits (a b d n c : ℕ) : Prop := c ≤ n ∧ Fits a b d (n-c)
+
+theorem shift_realize {a b d n c : ℕ} (h : ShiftFits a b d n c) :
+    ∃ l, Attain a b d l ∧ l+c=n := ⟨_,realize h.2,by have := h.1;omega⟩
+
+private theorem glued_interval {a b d n : ℕ} (C : ClosingDyad) (dense : 2 ≤ b+d)
+    (width : lo a b d + 4 ≤ hi a b d) (lower : lo a b d+4 ≤ n) (upper : n ≤ hi a b d+6) :
+    ∃ c,C.cost c ∧ ShiftFits a b d n c := by
+  obtain ⟨s,t,sl,sh,cs,tl,th,ct⟩ := closing_ends C
+  by_cases left : n ≤ hi a b d+s
+  · exact ⟨s,cs,by omega,by omega,by omega,.inl dense⟩
+  · exact ⟨t,ct,by omega,by omega,by omega,.inl dense⟩
+
+private def CanClose (a b d : ℕ) (C : ClosingDyad) (n : ℕ) : Prop :=
+  ∃ c, C.cost c ∧ ShiftFits a b d n c
+
+/-- For dense turns, the five candidate powers handle only the end of
+the interval before its upper endpoint reaches twice its lower endpoint. -/
+private theorem dense_closing {a b d : ℕ} (C : ClosingDyad) (dense : 2 ≤ b+d)
+    (length : 5 ≤ a+b+d) (clockHi : b ≤ (a+b+3)/4) :
+    ∃ k : ℕ,2 ≤ k ∧ CanClose a b d C (2^k) := by
+  have wid : lo a b d+4 ≤ hi a b d := by dsimp [lo,hi];omega
+  by_cases twice : 2*(lo a b d+4) ≤ hi a b d+6
+  · obtain ⟨k,hk,l,u⟩ := dyadic_interval _ _ (by omega) twice
+    exact ⟨k,hk,glued_interval C dense wid l u⟩
+  have windows : (lo a b d+4 ≤ 16 ∧ 16 ≤ hi a b d+6) ∨
+      (lo a b d+4 ≤ 32 ∧ 32 ≤ hi a b d+6) ∨
+      (lo a b d+4 ≤ 64 ∧ 64 ≤ hi a b d+6) := by dsimp [lo,hi] at *;omega
+  rcases windows with h|h|h
+  exacts [⟨4,by decide,glued_interval C dense wid h.1 h.2⟩,
+    ⟨5,by decide,glued_interval C dense wid h.1 h.2⟩,
+    ⟨6,by decide,glued_interval C dense wid h.1 h.2⟩]
+
+set_option maxHeartbeats 800000 in
+/-- All remaining numerical cases use the displayed representative routes.
+The only obstruction with a dyad closing the return is its same-pole
+turn together with three adjacent-port pentagon turns. -/
+theorem dyad_closing {a b d : ℕ} (C : ClosingDyad)
+    (length : 1 ≤ a+b+d) (doubleLink : a+b+d=1 → d=1)
+    (clockLo : (a+b)/4 ≤ b) (clockHi : b ≤ (a+b+3)/4)
+    (four : ¬(C = .samePole ∧ a=3 ∧ b=0 ∧ d=0)) :
+    ∃ k : ℕ,2 ≤ k ∧ ∃ c,C.cost c ∧ ∃ l,Attain a b d l ∧ l+c=2^k := by
+  suffices result : ∃ k : ℕ,2 ≤ k ∧ CanClose a b d C (2^k) by
+    obtain ⟨k,hk,c,hc,h⟩ := result
+    exact ⟨k,hk,c,hc,shift_realize h⟩
+  by_cases big : 5 ≤ a+b+d ∧ 2 ≤ b+d
+  · exact dense_closing C big.2 big.1 clockHi
+  have powers : CanClose a b d C 8 ∨ CanClose a b d C 16 ∨ CanClose a b d C 32 := by
+    by_contra! none
+    have no {c : ℕ} (hc : C.cost c) : ¬ShiftFits a b d 8 c ∧ ¬ShiftFits a b d 16 c ∧
+        ¬ShiftFits a b d 32 c :=
+      ⟨fun h => none.1 ⟨_,hc,h⟩,fun h => none.2.1 ⟨_,hc,h⟩,fun h => none.2.2 ⟨_,hc,h⟩⟩
+    have valid {c : ℕ} (hc : C.cost c) : ¬Fits a b d (8-c) ∧ ¬Fits a b d (16-c) ∧
+        ¬Fits a b d (32-c) := by
+      have bound : c ≤ 7 := by cases C <;> simp [ClosingDyad.cost] at hc <;> omega
+      exact ⟨fun h => (no hc).1 ⟨by omega,h⟩,fun h => (no hc).2.1 ⟨by omega,h⟩,
+        fun h => (no hc).2.2 ⟨by omega,h⟩⟩
+    have short : a+b+d ≤ 4 ∨ b+d ≤ 1 := by omega
+    have bounds : a ≤ 7 ∧ b ≤ 1+2 ∧ d ≤ 4 := by omega
+    cases C with
+    | middle =>
+      have h3 := valid (c:=3) (Or.inl rfl)
+      have h4 := valid (c:=4) (Or.inr (Or.inl rfl))
+      have h6 := valid (c:=6) (Or.inr (Or.inr (Or.inl rfl)))
+      have h7 := valid (c:=7) (Or.inr (Or.inr (Or.inr rfl)))
+      dsimp [Fits,lo,hi] at h3 h4 h6 h7
+      by_cases units : 2 ≤ b+d
+      · simp only [units,true_or,and_true] at h3 h4 h6 h7;omega
+      · have cut : b=0 ∨ b=1 := by omega
+        have de : d=0 ∨ d=1 := by omega
+        rcases cut with rfl|rfl <;> rcases de with rfl|rfl <;> simp_all <;> omega
+    | sameArm =>
+      have h2 := valid (c:=2) (Or.inl rfl)
+      have h5 := valid (c:=5) (Or.inr (Or.inl rfl))
+      have h6 := valid (c:=6) (Or.inr (Or.inr rfl))
+      dsimp [Fits,lo,hi] at h2 h5 h6
+      by_cases units : 2 ≤ b+d
+      · simp only [units,true_or,and_true] at h2 h5 h6;omega
+      · have cut : b=0 ∨ b=1 := by omega
+        have de : d=0 ∨ d=1 := by omega
+        rcases cut with rfl|rfl <;> rcases de with rfl|rfl <;> simp_all <;> first | omega | (by_cases eq : a=2 <;> omega)
+    | samePole =>
+      have h3 := valid (c:=3) (Or.inl rfl)
+      have h5 := valid (c:=5) (Or.inr (Or.inl rfl))
+      have h6 := valid (c:=6) (Or.inr (Or.inr rfl))
+      dsimp [Fits,lo,hi] at h3 h5 h6
+      have ex : ¬(a=3 ∧ b=0 ∧ d=0) := fun h => four ⟨rfl,h⟩
+      by_cases units : 2 ≤ b+d
+      · simp only [units,true_or,and_true] at h3 h5 h6;omega
+      · have cut : b=0 ∨ b=1 := by omega
+        have de : d=0 ∨ d=1 := by omega
+        rcases cut with rfl|rfl <;> rcases de with rfl|rfl <;> simp_all <;> omega
+    | diagonal =>
+      have h4 := valid (c:=4) (Or.inl rfl)
+      have h5 := valid (c:=5) (Or.inr (Or.inl rfl))
+      have h7 := valid (c:=7) (Or.inr (Or.inr rfl))
+      dsimp [Fits,lo,hi] at h4 h5 h7
+      by_cases units : 2 ≤ b+d
+      · simp only [units,true_or,and_true] at h4 h5 h7;omega
+      · have cut : b=0 ∨ b=1 := by omega
+        have de : d=0 ∨ d=1 := by omega
+        rcases cut with rfl|rfl <;> rcases de with rfl|rfl <;> simp_all <;> omega
+  rcases powers with h|h|h
+  exacts [⟨3,by decide,h⟩,⟨4,by decide,h⟩,⟨5,by decide,h⟩]
+
+
+/-- Choosing the third visited pentagon for the first distant turn protects
+each endpoint of the initial quotient edge. Before either of these
+endpoints at most one pentagon has advanced the clock. -/
+theorem opening_phase {earlier : ℕ} (few : earlier ≤ 1) :
+    (earlier+1+1)/4 - (earlier+1)/4 = 0 ∧
+    (earlier+3+1)/4 - (earlier+1)/4 = 1 := by omega
+
+/-- Each of the three exceptional return signatures really misses every
+power of two when only the indicated local routes are used. -/
+theorem exceptional_spectra :
+    (∀ k : ℕ, ¬Attain 0 2 1 (2^k)) ∧
+    (∀ k : ℕ, ¬Attain 4 0 1 (2^k)) ∧
+    (∀ k : ℕ, ∀ c, ClosingDyad.samePole.cost c → ¬∃ l, Attain 3 0 0 l ∧ l+c=2^k) := by
+  have jump (k : ℕ) : 2^k ≤ 8 ∨ 2^k=16 ∨ 32 ≤ 2^k := by
+    by_cases low : k ≤ 3
+    · exact .inl (Nat.pow_le_pow_right (by decide : 0<2) low)
+    by_cases high : 5 ≤ k
+    · exact .inr (.inr (Nat.pow_le_pow_right (by decide : 0<2) high))
+    · exact .inr (.inl (by rw [show k=4 by omega]; decide))
+  constructor
+  · rintro k ⟨x,hx,y,hy,eq⟩
+    have h := jump k
+    dsimp [lo] at eq; omega
+  constructor
+  · rintro k ⟨x,hx,y,hy,eq⟩
+    have h := jump k
+    dsimp [lo] at eq;omega
+  · rintro k c hc ⟨l,⟨x,hx,y,hy,eq⟩,size⟩
+    have h := jump k
+    dsimp [lo,ClosingDyad.cost] at eq hc
+    omega
+
+
+/-- If at most one pentagon has three pentagon neighbors, begin at that
+piece. All other pentagons entered from a pentagon can exit to a dyad.
+A closed segment with one central dyad then has at most three pentagons. -/
+theorem sparse_pentagon_closing {a b d : ℕ} (pent : 1 ≤ a+b) (nonempty : 1 ≤ d)
+    (closingOnly : b ≤ 1) (short : d=1 → a+b ≤ 3) :
+    ∃ k : ℕ,2 ≤ k ∧ Attain a b d (2^k) := by
+  by_cases many : 2 ≤ d
+  · have wide : 2*lo a b d ≤ hi a b d := by dsimp [lo,hi];omega
+    obtain ⟨k,hk,l,u⟩ := dyadic_interval _ _ (by dsimp [lo];omega) wide
+    exact ⟨k,hk,realize ⟨l,u,.inl (by omega)⟩⟩
+  · have eq : d=1 := by omega
+    have small := short eq
+    exact pentagon_closing pent (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
+
+theorem sparse_dyad_closing {a d : ℕ} (C : ClosingDyad) (length : 1 ≤ a+d)
+    (doubleLink : a+d=1 → d=1) (runs : a ≤ 2*(d+1)) :
+    ∃ k : ℕ,2 ≤ k ∧ ∃ c,C.cost c ∧ ∃ l,Attain a 0 d l ∧ l+c=2^k := by
+  by_cases many : 2 ≤ d
+  · have wide : 2*(lo a 0 d+4) ≤ hi a 0 d+6 := by dsimp [lo,hi];omega
+    obtain ⟨k,hk,l,u⟩ := dyadic_interval _ _ (by omega) wide
+    obtain ⟨c,hc,fit⟩ := glued_interval C (by omega : 2 ≤ 0+d)
+      (show lo a 0 d+4 ≤ hi a 0 d by dsimp [lo,hi];omega) l u
+    exact ⟨k,hk,c,hc,shift_realize fit⟩
+  · by_cases last : a=4
+    · have one : d=1 := by omega
+      subst a;subst d
+      have mid : C.cost 4 ∨ C.cost 5 := by cases C <;> simp [ClosingDyad.cost]
+      rcases mid with h|h
+      · exact ⟨4,by decide,4,h,12,⟨0,by decide,1,by decide,rfl⟩,rfl⟩
+      · exact ⟨4,by decide,5,h,11,⟨0,by decide,0,by decide,rfl⟩,rfl⟩
+    · exact dyad_closing C (by omega) (by omega) (by omega) (by omega) (by omega)
+
+end Erdos64MixedSpectrum
+
+namespace Erdos64MixedRings
+open SimpleGraph Finset Erdos64MixedSpectrum
+
+inductive Turn where
+  | adjacent | distant | central
+  deriving DecidableEq
+
+open Turn
+
+def Turn.cost : Turn → ℕ → Prop
+  | .adjacent,n => n=2 ∨ n=5
+  | .distant,n => n=3 ∨ n=4
+  | .central,n => n=3 ∨ n=4 ∨ n=6 ∨ n=7
+
+def count {I : Type*} [Fintype I] (turn : I → Turn) (t : Turn) :=
+  (Finset.univ.filter (fun i => turn i=t)).card
+
+/-- The three-edge and one-edge choices are independent even when they
+are made in the same central turn. -/
+theorem weights {I : Type*} [Fintype I] (turn : I → Turn) {n : ℕ}
+    (h : Attain (count turn adjacent) (count turn distant) (count turn central) n) :
+    ∃ f : I → ℕ, (∀ i,(turn i).cost (f i)) ∧ ∑ i, f i=n := by
+  classical
+  let A := univ.filter (fun i => turn i=adjacent)
+  let B := univ.filter (fun i => turn i=distant)
+  let D := univ.filter (fun i => turn i=central)
+  have disA : Disjoint A D := Finset.disjoint_left.mpr (by
+    intro i ha hd; simp [A,D] at ha hd;grind)
+  have disB : Disjoint B D := Finset.disjoint_left.mpr (by
+    intro i hb hd; simp [B,D] at hb hd;grind)
+  obtain ⟨x,hx,y,hy,sum⟩ := h
+  change x ≤ A.card+D.card at hx
+  change y ≤ B.card+D.card at hy
+  rw [←card_union_of_disjoint disA] at hx
+  rw [←card_union_of_disjoint disB] at hy
+  obtain ⟨X,subX,sizeX⟩ := Finset.exists_subset_card_eq hx
+  obtain ⟨Y,subY,sizeY⟩ := Finset.exists_subset_card_eq hy
+  let unit (S : Finset I) (i : I) : ℕ := if i∈S then 1 else 0
+  have total (S : Finset I) : ∑ i, unit S i=S.card := by simp [unit]
+  let f (i : I) := 2*unit A i+3*unit B i+3*unit D i+3*unit X i+unit Y i
+  refine ⟨f,?_,?_⟩
+  · intro i
+    have sx : i∈X → turn i=adjacent ∨ turn i=central := by
+      intro ix; simpa [A,D] using subX ix
+    have sy : i∈Y → turn i=distant ∨ turn i=central := by
+      intro iy; simpa [B,D] using subY iy
+    cases e : turn i <;> by_cases ix : i∈X <;> by_cases iy : i∈Y <;>
+      simp_all [f,A,B,D,unit,Turn.cost]
+  · simp only [f,sum_add_distrib,←mul_sum,total,sizeX,sizeY]
+    exact sum
+
+structure Ring {V : Type*} (G : SimpleGraph V) (n : ℕ) [NeZero n] where
+  piece : Fin n → Set V
+  entry : Fin n → V
+  exit : Fin n → V
+  apart : ∀ i j, i≠j → Disjoint (piece i) (piece j)
+  link : ∀ i,G.Adj (exit i) (entry (i+1))
+
+def InPiece {V : Type*} (G : SimpleGraph V) (S : Set V) (x y : V) (k : ℕ) :=
+  ∃ l : List V, l.length=k ∧ l.Nodup ∧ l.IsChain G.Adj ∧
+    l.head?=some x ∧ l.getLast?=some y ∧ ∀ v∈l,v∈S
+
+def Ring.path {V : Type*} {G : SimpleGraph V} {n : ℕ} [NeZero n]
+    (R : Ring G n) (i : Fin n) (k : ℕ) := InPiece G (R.piece i) (R.entry i) (R.exit i) k
+
+theorem Ring.lift {V : Type*} {G : SimpleGraph V} {n : ℕ} [NeZero n] (R : Ring G n)
+    (f : Fin n → ℕ) (paths : ∀ i,R.path i (f i)) {k : ℕ} (sum : ∑ i,f i=k) (large : 3 ≤ k) :
+    cycleGraph k ⊑ G := by
+  classical
+  choose l len nd edges first last inside using paths
+  have live (i) : l i≠[] := by intro eq;have h:=first i;simp [eq] at h
+  have size : ∑ i, (l i).length = k := by simpa only [len] using sum
+  rw [←size]
+  apply Erdos64HexagonFactor.glue_blocks G l live nd edges
+  · intro i j ne v hv hw
+    exact Set.disjoint_left.mp (R.apart i j ne) (inside i v hv) (inside j v hw)
+  · intro i
+    have h (j) : (l j).head (live j)=R.entry j := by
+      simpa only [List.head?_eq_some_head (live j),Option.some.injEq] using first j
+    have t (j) : (l j).getLast (live j)=R.exit j := by
+      simpa only [List.getLast?_eq_some_getLast (live j),Option.some.injEq] using last j
+    rw [t,h]; exact R.link i
+  · rwa [size]
+
+private theorem power_size {k : ℕ} (hk : 2 ≤ k) : 3 ≤ 2^k :=
+  le_trans (by decide : 3 ≤ 2^2) (Nat.pow_le_pow_right (by decide) hk)
+
+/-- A ring whose closing piece is a pentagon. The counts include the closing turn. -/
+theorem pentagon_closing_ring {V : Type*} {G : SimpleGraph V} {n : ℕ} [NeZero n]
+    (R : Ring G n) (turn : Fin n → Turn) (routes : ∀ i k, (turn i).cost k → R.path i k)
+    (a b d : ℕ) (counts : count turn adjacent=a ∧ count turn distant=b ∧ count turn central=d)
+    (pent : 1 ≤ a+b) (length : 2 ≤ a+b+d) (clockLo : (a+b-1)/4 ≤ b) (clockHi : b ≤ (a+b+2)/4+1)
+    (pure : d=0 → a+b≠3 ∧ a+b≠5) (triangle : ¬(a=0 ∧ b=2 ∧ d=1))
+    (five : ¬(a=4 ∧ b=0 ∧ d=1)) : ∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G := by
+  obtain ⟨rfl,rfl,rfl⟩ := counts
+  obtain ⟨k,hk,hit⟩ := pentagon_closing pent length clockLo clockHi pure triangle five
+  obtain ⟨f,ok,sum⟩ := weights turn hit
+  exact ⟨k,hk,R.lift f (fun i => routes i _ (ok i)) sum (power_size hk)⟩
+
+/-- A ring with an exceptional dyad at its closing position. -/
+theorem dyad_closing_ring {V : Type*} {G : SimpleGraph V} {m : ℕ}
+    (R : Ring G (m+1)) (turn : Fin m → Turn) (C : ClosingDyad)
+    (routes : ∀ i k,(turn i).cost k → R.path i.succ k) (close : ∀ k,C.cost k → R.path 0 k)
+    (a b d : ℕ) (counts : count turn adjacent=a ∧ count turn distant=b ∧ count turn central=d)
+    (length : 1 ≤ a+b+d) (doubleLink : a+b+d=1 → d=1)
+    (clockLo : (a+b)/4 ≤ b) (clockHi : b ≤ (a+b+3)/4)
+    (four : ¬(C = .samePole ∧ a=3 ∧ b=0 ∧ d=0)) :
+    ∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G := by
+  obtain ⟨rfl,rfl,rfl⟩ := counts
+  obtain ⟨k,hk,c,hc,l,hit,size⟩ := dyad_closing C length doubleLink clockLo clockHi four
+  obtain ⟨f,ok,sum⟩ := weights turn hit
+  refine ⟨k,hk,R.lift (Fin.cons c f) (Fin.cases (close _ hc) (fun i => routes i _ (ok i))) ?_ (power_size hk)⟩
+  simpa only [Fin.sum_univ_succ,Fin.cons_zero,Fin.cons_succ,sum,Nat.add_comm] using size
+
+end Erdos64MixedRings
+
+namespace Erdos64MixedPieces
+open SimpleGraph Erdos64DyadFactor Erdos64DyadFactor.Node Erdos64MixedRings Erdos64MixedSpectrum
+variable {V : Type*} {G : SimpleGraph V}
+
+/-- Map any path of local coordinates into a piece of the ambient graph. -/
+private theorem map_route {T : Type*} {E : T → T → Prop} {a b : T} {n : ℕ}
+    (f : T ↪ V) (edges : ∀ i j,E i j → G.Adj (f i) (f j))
+    (h : ∃ l : List T,l.length=n ∧ l.Nodup ∧ l.IsChain E ∧
+      l.head?=some a ∧ l.getLast?=some b) :
+    InPiece G (Set.range f) (f a) (f b) n := by
+  obtain ⟨l,len,nd,chain,first,last⟩ := h
+  refine ⟨l.map f,by simpa using len,nd.map f.injective,
+    (List.isChain_map _).mpr (chain.imp (fun i j h => edges i j h)),?_,?_,?_⟩
+  · simp [first]
+  · simp [last]
+  · intro x hx
+    obtain ⟨i,_,eq⟩ := List.mem_map.mp hx
+    exact ⟨i,eq⟩
+
+private theorem edge_symm {a b} (h : Edge a b) : Edge b a := by
+  cases a <;> cases b <;> simp_all [Edge,eq_comm]
+
+private theorem backwards {a b n} (r : Route a b n) : Route b a n := by
+  obtain ⟨l,len,nd,ed,h,t⟩ := r
+  refine ⟨l.reverse,by simpa using len,List.nodup_reverse.mpr nd,?_,by simpa using t,by simpa using h⟩
+  exact (List.isChain_reverse.mpr (ed.imp (fun _ _ e => edge_symm e)))
+
+private theorem middle_paths (w b : Bool) :
+    Route none (some (w,b)) 3 ∧ Route none (some (w,b)) 4 ∧
+    Route none (some (w,b)) 6 ∧ Route none (some (w,b)) 7 := by
+  refine ⟨⟨[mid,pole b,side w b],?_⟩,
+    ⟨[mid,pole (!b),side w (!b),side w b],?_⟩,
+    ⟨[mid,pole (!b),side (!w) (!b),side (!w) b,pole b,side w b],?_⟩,
+    ⟨[mid,pole b,side (!w) b,side (!w) (!b),pole (!b),side w (!b),side w b],?_⟩⟩
+  all_goals simp [port,Edge]
+
+private theorem regular_paths {a b} (reg : Regular a b) :
+    Route a b 3 ∧ Route a b 4 ∧ Route a b 6 ∧ Route a b 7 := by
+  rcases reg with ⟨rfl,nb⟩|⟨rfl,na⟩
+  · obtain ⟨⟨w,b⟩,rfl⟩ := Option.ne_none_iff_exists'.mp nb
+    exact middle_paths w b
+  · obtain ⟨⟨w,b⟩,rfl⟩ := Option.ne_none_iff_exists'.mp na
+    obtain ⟨h,j,k,l⟩ := middle_paths w b
+    exact ⟨backwards h,backwards j,backwards k,backwards l⟩
+
+
+/-- A central turn or a pair of peripheral ports of the three inequivalent kinds. -/
+def shape : Port → Port → ClosingDyad
+  | none,_ | _,none => .middle
+  | some (w,i),some (z,j) =>
+    if w=z then .sameArm else if i=j then .samePole else .diagonal
+
+theorem dyad_routes {a b : Port} (ne : a≠b) : ∀ n,(shape a b).cost n → Route a b n := by
+  by_cases regular : Regular a b
+  · have id : shape a b=.middle := by
+      rcases regular with ⟨rfl,_⟩|⟨rfl,_⟩
+      · rfl
+      · cases a <;> rfl
+    rw [id]
+    obtain ⟨h,j,k,l⟩ := regular_paths regular
+    intro n hn
+    rcases hn with rfl|rfl|rfl|rfl <;> assumption
+  obtain ⟨⟨w,i⟩,rfl⟩ : ∃ v, a=some v := Option.ne_none_iff_exists'.mp (by
+    rintro rfl; exact regular (.inl ⟨rfl,Ne.symm ne⟩))
+  obtain ⟨⟨z,j⟩,rfl⟩ : ∃ v, b=some v := Option.ne_none_iff_exists'.mp (by
+    rintro rfl; exact regular (.inr ⟨rfl,ne⟩))
+  by_cases wing : w=z
+  · subst z
+    have opposite : j=(!i) := by cases i <;> cases j <;> simp_all
+    subst j
+    simp only [shape]
+    intro n h
+    rcases h with rfl|rfl|rfl
+    · refine ⟨[side w i,side w (!i)],?_⟩; simp [port,Edge]
+    · refine ⟨[side w i,pole i,mid,pole (!i),side w (!i)],?_⟩; simp [port,Edge]
+    · refine ⟨[side w i,pole i,side (!w) i,side (!w) (!i),pole (!i),side w (!i)],?_⟩; simp [port,Edge]
+  · have other : z=(!w) := by cases z <;> cases w <;> simp_all
+    subst z
+    by_cases same : i=j
+    · subst j
+      have neq : w≠(!w) := by cases w <;> decide
+      simp only [shape,if_neg neq]
+      intro n h
+      rcases h with rfl|rfl|rfl
+      · refine ⟨[side w i,pole i,side (!w) i],?_⟩; simp [port,Edge]
+      · refine ⟨[side w i,side w (!i),pole (!i),side (!w) (!i),side (!w) i],?_⟩; simp [port,Edge]
+      · refine ⟨[side w i,pole i,mid,pole (!i),side (!w) (!i),side (!w) i],?_⟩; simp [port,Edge]
+    · have opposite : j=(!i) := by cases i <;> cases j <;> simp_all
+      subst j
+      have neq : w≠(!w) := by cases w <;> decide
+      have ni : i≠(!i) := by cases i <;> decide
+      simp only [shape,if_neg neq,if_neg ni]
+      intro n h
+      rcases h with rfl|rfl|rfl
+      · refine ⟨[side w i,pole i,side (!w) i,side (!w) (!i)],?_⟩; simp [port,Edge]
+      · refine ⟨[side w i,pole i,mid,pole (!i),side (!w) (!i)],?_⟩; simp [port,Edge]
+      · refine ⟨[side w i,side w (!i),pole (!i),mid,pole i,side (!w) i,side (!w) (!i)],?_⟩
+        simp [port,Edge]
+
+theorem dyad_paths (f : Node ↪ V) (edge : ∀ i j, Edge i j → G.Adj (f i) (f j))
+    (a b : Port) (ne : a≠b) (n : ℕ) (cost : (shape a b).cost n) :
+    InPiece G (Set.range f) (f (port a)) (f (port b)) n :=
+  map_route f edge (dyad_routes ne n cost)
+
+theorem regular_dyad_paths (f : Node ↪ V) (edge : ∀ i j, Edge i j → G.Adj (f i) (f j))
+    (a b : Port) (reg : Regular a b) (n : ℕ) (cost : Turn.central.cost n) :
+    InPiece G (Set.range f) (f (port a)) (f (port b)) n := by
+  obtain ⟨a1,a2,a3,a4⟩ := regular_paths reg
+  apply map_route f edge
+  rcases cost with rfl|rfl|rfl|rfl <;> assumption
+
+def pentKind (i j : Fin 5) : Turn := if j-i=1 ∨ j-i=4 then .adjacent else .distant
+
+/-- Rotate the pentagon so that the entry is coordinate zero. In each
+direction the two arcs give the two costs for that pair of ports. -/
+theorem pentagon_paths (f : Fin 5 ↪ V) (edge : ∀ i,G.Adj (f i) (f (i+1)))
+    (i j : Fin 5) (ne : i≠j) (n : ℕ) (hn : (pentKind i j).cost n) :
+    InPiece G (Set.range f) (f i) (f j) n := by
+  let g : Fin 5 ↪ V := ⟨fun k => f (i+k),fun _ _ h => add_left_cancel (f.injective h)⟩
+  have same : Set.range g=Set.range f := by
+    ext x;constructor
+    · rintro ⟨k,rfl⟩;exact ⟨_,rfl⟩
+    · rintro ⟨k,rfl⟩;exact ⟨k-i,congrArg f (by abel)⟩
+  have ge (k : Fin 5) : G.Adj (g k) (g (k+1)) := by
+    change G.Adj (f (i+k)) (f (i+(k+1)))
+    simpa only [add_assoc] using edge (i+k)
+  have start : g 0=f i := congrArg f (add_zero _)
+  have stop : g (j-i)=f j := congrArg f (by abel)
+  rw [←same,←start,←stop]
+  have graph (x y : Fin 5) (h : y=x+1 ∨ x=y+1) : G.Adj (g x) (g y) := by
+    rcases h with rfl|rfl
+    · exact ge _
+    · exact (ge _).symm
+  apply map_route g graph
+  have nz : j-i≠0 := sub_ne_zero.mpr ne.symm
+  unfold pentKind at hn
+  generalize j-i=k at hn nz ⊢
+  fin_cases k
+  · exact (nz rfl).elim
+  · change Turn.adjacent.cost n at hn
+    rcases hn with rfl|rfl
+    · exact ⟨[0,1],by decide⟩
+    · exact ⟨[0,4,3,2,1],by decide⟩
+  · change Turn.distant.cost n at hn
+    rcases hn with rfl|rfl
+    · exact ⟨[0,1,2],by decide⟩
+    · exact ⟨[0,4,3,2],by decide⟩
+  · change Turn.distant.cost n at hn
+    rcases hn with rfl|rfl
+    · exact ⟨[0,4,3],by decide⟩
+    · exact ⟨[0,1,2,3],by decide⟩
+  · change Turn.adjacent.cost n at hn
+    rcases hn with rfl|rfl
+    · exact ⟨[0,4],by decide⟩
+    · exact ⟨[0,1,2,3,4],by decide⟩
+
+end Erdos64MixedPieces
+
+namespace Erdos64MixedLocal
+open SimpleGraph Erdos64MixedSpectrum Erdos64MixedRings Erdos64MixedPieces
+
+theorem closing_four_five (C : ClosingDyad) : C.cost 4 ∨ C.cost 5 := by
+  cases C <;> simp [ClosingDyad.cost]
+
+theorem two_pentagons {a b : Turn} (pa : a=.adjacent ∨ a=.distant)
+    (pb : b=.adjacent ∨ b=.distant) :
+    ∃ i j,a.cost i ∧ b.cost j ∧ (i+j=4 ∨ i+j=8) := by
+  rcases pa with rfl|rfl <;> rcases pb with rfl|rfl
+  exacts [⟨2,2,Or.inl rfl,Or.inl rfl,Or.inl rfl⟩,
+    ⟨5,3,Or.inr rfl,Or.inl rfl,Or.inr rfl⟩,⟨3,5,Or.inl rfl,Or.inr rfl,Or.inr rfl⟩,
+    ⟨4,4,Or.inr rfl,Or.inr rfl,Or.inr rfl⟩]
+
+/-- Among three different ports on a pentagon two are nonadjacent. -/
+theorem nonadjacent_pair (i j k : Fin 5) (_ij : i≠j) (_ik : i≠k) (jk : j≠k) :
+    pentKind i j=.distant ∨ pentKind i k=.distant ∨ pentKind j k=.distant := by
+  by_contra! h
+  have step (a b : Fin 5) (n : pentKind a b≠.distant) : b-a=1 ∨ b-a=4 := by
+    by_contra! bad
+    exact n (by simp [pentKind,bad])
+  have left := step _ _ h.1
+  have right := step _ _ h.2.1
+  have cross := step _ _ h.2.2
+  have id : (k-j)=(k-i)-(j-i) := by abel
+  rcases left with l|l <;> rcases right with r|r
+  all_goals rw [l,r] at id
+  · exact jk (sub_eq_zero.mp (by simpa using id)).symm
+  · rw [id] at cross;revert cross;decide
+  · rw [id] at cross;revert cross;decide
+  · exact jk (sub_eq_zero.mp (by simpa using id)).symm
+
+theorem distant_makes_eight {cost : ℕ → Prop} (h : cost 4 ∨ cost 5) :
+    ∃ i j,Turn.distant.cost i ∧ cost j ∧ i+j=8 := by
+  rcases h with h|h
+  exacts [⟨4,4,Or.inr rfl,h,rfl⟩,⟨3,5,Or.inl rfl,h,rfl⟩]
+
+/-- A square of isolated pentagons forces an octagon or a 16-cycle for
+every choice of its four turns, including an unscheduled closing turn. -/
+theorem four_pentagons {a b : ℕ} (four : a+b=4) :
+    Attain a b 0 8 ∨ Attain a b 0 16 := by
+  by_cases allA : b=0
+  · left;apply realize; dsimp [Fits,lo,hi];omega
+  · right;apply realize; dsimp [Fits,lo,hi]
+    by_cases units : 2 ≤ b
+    · omega
+    · have one : b=1 := by omega
+      have three : a=3 := by omega
+      subst a;subst b;decide
+
+/-- Two candidate exits cannot both hit two different forbidden pentagons
+which already share another pentagon neighbor. -/
+theorem two_targets {Q : Type*} (N : Q → Q → Prop) (pent : Q → Prop)
+    (square : ∀ {u v s t},pent u → pent v → pent s → pent t →
+      u≠v → N u s → N v s → N u t → N v t → s=t)
+    {cur mid s t x y : Q} (pc : pent cur) (pm : pent mid) (ps : pent s) (pt : pent t)
+    (apart : cur≠mid) (ms : N mid s) (mt : N mid t)
+    (cx : N cur x) (cy : N cur y) (different : pent x → pent y → x≠y) :
+    (x≠s ∧ x≠t) ∨ (y≠s ∧ y≠t) := by
+  by_contra! bad
+  have hx : x=s ∨ x=t := by by_cases h : x=s <;> simp_all
+  have hy : y=s ∨ y=t := by by_cases h : y=s <;> simp_all
+  have px : pent x := hx.elim (fun e => e ▸ ps) (fun e => e ▸ pt)
+  have py : pent y := hy.elim (fun e => e ▸ ps) (fun e => e ▸ pt)
+  apply different px py
+  exact square pc pm px py apart cx (hx.elim (fun e => e ▸ ms) (fun e => e ▸ mt))
+    cy (hy.elim (fun e => e ▸ ms) (fun e => e ▸ mt))
+
+end Erdos64MixedLocal
+
+namespace Erdos64FourPaths
+open SimpleGraph Erdos64HexagonFactor
+variable {V : Type*} {G : SimpleGraph V} {s t : V}
+
+/-- Internal vertices are ordered from the specified first endpoint. -/
+structure FourPath (G : SimpleGraph V) (s t : V) where
+  first : V
+  middle : V
+  last : V
+  left : G.Adj s first
+  leftMid : G.Adj first middle
+  midRight : G.Adj middle last
+  right : G.Adj last t
+  distinct : [s,first,middle,last,t].Nodup
+
+private theorem equal_coords (p q : FourPath G s t)
+    (a : p.first=q.first) (b : p.middle=q.middle) (c : p.last=q.last) : p=q := by
+  cases p; cases q; simp_all
+
+def FourPath.reverse (p : FourPath G s t) : FourPath G t s :=
+  ⟨p.last,p.middle,p.first,p.right.symm,p.midRight.symm,p.leftMid.symm,p.left.symm,
+    by change [s,p.first,p.middle,p.last,t].reverse.Nodup; exact List.nodup_reverse.mpr p.distinct⟩
+
+private theorem unique_middle (no4 : ¬cycleGraph 4 ⊑ G) {a b x y : V}
+    (ab : a≠b) (ax : G.Adj a x) (xb : G.Adj x b) (ay : G.Adj a y) (yb : G.Adj y b) : x=y := by
+  by_contra xy
+  exact no4 (cycle_of_ring G [a,x,b,y] (by simp)
+    (by simp [ab,xy,ax.ne,xb.ne,ay.ne,yb.ne.symm]) (by simp [ax,xb,yb.symm]) (by simpa using ay.symm))
+
+theorem determined (no4 : ¬cycleGraph 4 ⊑ G) (p q : FourPath G s t)
+    (x : p.first=q.first) (y : p.last=q.last) : p=q := by
+  have nd := p.distinct
+  have ne : p.first≠p.last := by
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd; exact nd.2.1.2.1
+  apply equal_coords p q x _ y
+  exact unique_middle no4 ne p.leftMid p.midRight (x ▸ q.leftMid) (y ▸ q.midRight)
+
+private theorem last_not_neighbor (no4 : ¬cycleGraph 4 ⊑ G) (p : FourPath G s t) : ¬G.Adj s p.last := by
+  intro extra
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd
+  exact nd.1.2.1 (unique_middle no4 nd.2.1.2.1 p.left.symm extra p.leftMid p.midRight)
+
+/-- Two paths with distinct first edges and distinct last edges would give
+an octagon. Triangle-freeness is only needed at the two endpoints. -/
+private theorem overlap_of_middle (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (avoidS : ∀ p : FourPath G s t, ¬G.Adj s p.middle)
+    (avoidT : ∀ p : FourPath G s t, ¬G.Adj t p.middle)
+    (p q : FourPath G s t) : p.first=q.first ∨ p.last=q.last := by
+  by_contra! sep
+  have nd := p.distinct
+  have nq := q.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd nq
+  have m : p.middle≠q.middle := by
+    intro h
+    exact sep.1 (unique_middle no4 nd.1.2.1 p.left p.leftMid q.left (h ▸ q.leftMid))
+  have cross (a b : FourPath G s t) : a.first≠b.last :=
+    fun h => last_not_neighbor no4 b (h ▸ a.left)
+  have leftM (a b : FourPath G s t) : a.first≠b.middle :=
+    fun h => avoidS b (h ▸ a.left)
+  have lastM (a b : FourPath G s t) : a.last≠b.middle :=
+    fun h => avoidT b (h ▸ a.right.symm)
+  apply no8 (cycle_of_ring G [s,p.first,p.middle,p.last,t,q.last,q.middle,q.first] (by simp) ?_
+    (by simp [p.left,p.leftMid,p.midRight,p.right,q.right.symm,q.midRight.symm,q.leftMid.symm])
+    (by simpa using q.left.symm))
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]
+  grind
+
+/-- In a square-free graph all pentagons are induced. -/
+private theorem middle_not_neighbor (no4 : ¬cycleGraph 4 ⊑ G) (st : G.Adj s t)
+    (p : FourPath G s t) : ¬G.Adj s p.middle := by
+  intro sm
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd
+  exact nd.2.2.1.2 (unique_middle no4 nd.1.2.2.1 sm p.midRight st p.right.symm)
+
+/-- Two pentagons sharing an edge must share one of its adjacent edges.
+There is no degree, girth, bipartition, finiteness or packing hypothesis. -/
+theorem pentagon_overlap (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (st : G.Adj s t) (p q : FourPath G s t) : p.first=q.first ∨ p.last=q.last :=
+  overlap_of_middle no4 no8 (middle_not_neighbor no4 st)
+    (fun r => middle_not_neighbor no4 st.symm r.reverse) p q
+
+end Erdos64FourPaths
+
+namespace Erdos64PentagonBlocks
+open SimpleGraph Finset Erdos64HexagonFactor
+variable {V : Type*} {G : SimpleGraph V}
+
+/-- Vertex zero is the center, 1,2,3 are the ports, and 4,5,6 are the
+vertices of the outer triangle, joined to their respective ports. -/
+def Cell (G : SimpleGraph V) (v : Fin 7 ↪ V) : Prop :=
+  G.Adj (v 0) (v 1) ∧ G.Adj (v 0) (v 2) ∧ G.Adj (v 0) (v 3) ∧
+  G.Adj (v 1) (v 4) ∧ G.Adj (v 2) (v 5) ∧ G.Adj (v 3) (v 6) ∧
+  G.Adj (v 4) (v 5) ∧ G.Adj (v 5) (v 6) ∧ G.Adj (v 6) (v 4)
+
+end Erdos64PentagonBlocks
+
+namespace Erdos64PentagonClusters
+open SimpleGraph Erdos64FourPaths
+variable {V : Type*} {G : SimpleGraph V} {s t : V}
+
+def vertices (p : FourPath G s t) : Set V := {s,p.first,p.middle,p.last,t}
+
+/-- Read the same pentagon with the edge from s to its first path vertex
+as the closing edge. -/
+def shift (st : G.Adj s t) (p : FourPath G s t) : FourPath G s p.first :=
+  ⟨t,p.last,p.middle,st,p.right.symm,p.midRight.symm,p.leftMid.symm,by
+    have h := p.distinct
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at h ⊢
+    grind⟩
+
+@[simp] theorem vertices_shift (st : G.Adj s t) (p : FourPath G s t) :
+    vertices (shift st p)=vertices p := by ext; simp [vertices,shift]; tauto
+
+@[simp] theorem vertices_reverse (p : FourPath G s t) : vertices p.reverse=vertices p := by
+  ext; simp [vertices,FourPath.reverse]; tauto
+
+private theorem three_neighbors [Fintype V] [DecidableRel G.Adj] {s a b c x : V}
+    (degree : G.degree s≤3) (ab : a≠b) (ac : a≠c) (bc : b≠c)
+    (sa : G.Adj s a) (sb : G.Adj s b) (sc : G.Adj s c) (sx : G.Adj s x) :
+    x=a ∨ x=b ∨ x=c := by
+  classical
+  have eq : ({a,b,c} : Finset V) = G.neighborFinset s := by
+    apply Finset.eq_of_subset_of_card_le
+    · simpa [Finset.insert_subset_iff,G.mem_neighborFinset] using And.intro sa (And.intro sb sc)
+    · simpa [ab,ac,bc] using degree
+  simpa [←eq] using ((G.mem_neighborFinset _ _).mpr sx)
+
+private theorem unique_middle (no4 : ¬cycleGraph 4 ⊑ G) {a b x y : V}
+    (ab : a≠b) (ax : G.Adj a x) (xb : G.Adj x b) (ay : G.Adj a y) (yb : G.Adj y b) : x=y := by
+  by_contra xy
+  exact no4 (Erdos64HexagonFactor.cycle_of_ring G [a,x,b,y] (by simp)
+    (by simp [ab,xy,ax.ne,xb.ne,ay.ne,yb.ne.symm]) (by simp [ax,xb,yb.symm]) (by simpa using ay.symm))
+
+/-- The two poles are o,z, with arms o-u-z, o-v-b-z and o-w-c-z. -/
+structure Dyad (G : SimpleGraph V) where
+  o : V
+  u : V
+  z : V
+  v : V
+  b : V
+  w : V
+  c : V
+  ou : G.Adj o u
+  uz : G.Adj u z
+  ov : G.Adj o v
+  vb : G.Adj v b
+  bz : G.Adj b z
+  ow : G.Adj o w
+  wc : G.Adj w c
+  cz : G.Adj c z
+  separate : [o,u,z,v,b,w,c].Nodup
+
+private theorem shift_cast {z : V} (st : G.Adj s t) (p : FourPath G s t) (h : p.first=z) :
+    let q : FourPath G s z := h ▸ shift st p
+    q.first=t ∧ q.last=p.middle := by subst z; exact ⟨rfl,rfl⟩
+
+def Dyad.flip (D : Dyad G) : Dyad G :=
+  ⟨D.z,D.u,D.o,D.b,D.v,D.c,D.w,D.uz.symm,D.ou.symm,D.bz.symm,D.vb.symm,D.ov.symm,
+    D.cz.symm,D.wc.symm,D.ow.symm,by have hn := D.separate; simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at hn ⊢; grind⟩
+
+def Dyad.region (D : Dyad G) : Set V := {D.o,D.u,D.z,D.b,D.v}
+
+theorem Dyad.flip_region (D : Dyad G) : D.flip.region=D.region := by
+  ext; simp [Dyad.flip,Dyad.region]; tauto
+
+/-- A pentagon through the edge ov is the displayed one unless the
+opposite ends b,c of the long arms are joined. -/
+theorem pole_edge [Fintype V] [DecidableRel G.Adj] (D : Dyad G)
+    (cubic : G.degree D.o≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (p : FourPath G D.o D.v) : vertices p=D.region ∨ G.Adj D.b D.c := by
+  have separate := D.separate
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at separate
+  let A : FourPath G D.o D.v := ⟨D.u,D.z,D.b,D.ou,D.uz,D.bz.symm,D.vb.symm,by simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  let B : FourPath G D.o D.u := ⟨D.w,D.c,D.z,D.ow,D.wc,D.cz,D.uz.symm,by simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  let C : FourPath G D.o D.w := ⟨D.u,D.z,D.c,D.ou,D.uz,D.cz.symm,D.wc.symm,by simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  have pn := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at pn
+  rcases three_neighbors cubic (by grind) (by grind) (by grind)
+      D.ou D.ov D.ow p.left with h|h|h
+  · let q : FourPath G D.o D.u := h ▸ shift D.ov p
+    have props : q.first=D.v ∧ q.last=p.middle := shift_cast D.ov p h
+    have middle := (pentagon_overlap no4 no8 D.ou q B).resolve_left (by
+      change q.first≠D.w; rw [props.1]; grind)
+    have eq : p.middle=D.z := props.2.symm.trans middle
+    have last : p.last=D.b := unique_middle no4 (by grind : D.z≠D.v)
+      (eq ▸ p.midRight) p.right D.bz.symm D.vb.symm
+    have same := determined no4 p A h last
+    exact .inl (by rw [same]; rfl)
+  · exact (pn.2.1.2.2 h).elim
+  · have last := (pentagon_overlap no4 no8 D.ov p A).resolve_left (by
+      change p.first≠D.u; rw [h]; grind)
+    let q : FourPath G D.o D.w := h ▸ shift D.ov p
+    have props : q.first=D.v ∧ q.last=p.middle := shift_cast D.ov p h
+    have middle := (pentagon_overlap no4 no8 D.ow q C).resolve_left (by
+      change q.first≠D.u; rw [props.1]; grind)
+    have mid : p.middle=D.c := props.2.symm.trans middle
+    have last' : p.last=D.b := last
+    exact .inr (by simpa only [mid,last'] using p.midRight.symm)
+
+private def turn {w : V} (st : G.Adj s t) (p : FourPath G s t) (h : p.first=w) : FourPath G w s :=
+  (h ▸ shift st p : FourPath G s w).reverse
+
+private theorem turn_vertices {w : V} (st : G.Adj s t) (p : FourPath G s t) (h : p.first=w) :
+    vertices (turn st p h)=vertices p := by subst w; simp [turn]
+
+theorem long_edge [Fintype V] [DecidableRel G.Adj] (D : Dyad G)
+    (cubic : ∀ x, G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (p : FourPath G D.v D.b) : vertices p=D.region ∨ G.Adj D.b D.c ∨ G.Adj D.v D.w := by
+  let P : FourPath G D.v D.b := ⟨D.o,D.u,D.z,D.ov.symm,D.ou,D.uz,D.bz.symm,by
+    have h := D.separate
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at h ⊢
+    grind⟩
+  rcases pentagon_overlap no4 no8 D.vb p P with h|h
+  · have eq : p.first=D.o := h
+    rcases pole_edge D (cubic _) no4 no8 (turn D.vb p eq) with same|chord
+    · exact .inl ((turn_vertices ..).symm.trans same)
+    · exact .inr (.inl chord)
+  · have eq : p.reverse.first=D.z := h
+    rcases pole_edge D.flip (cubic _) no4 no8 (turn D.vb.symm p.reverse eq) with same|chord
+    · exact .inl ((vertices_reverse p).symm.trans ((turn_vertices ..).symm.trans (same.trans D.flip_region)))
+    · exact .inr (.inr chord)
+
+/-- If neither triangle-closing chord exists, every pentagon containing
+the interior vertex v of a long arm has the same vertex set. -/
+theorem through_long_arm [Fintype V] [DecidableRel G.Adj] (D : Dyad G)
+    (cubic : ∀ x, G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    {t : V} (st : G.Adj D.v t) (p : FourPath G D.v t) :
+    vertices p=D.region ∨ G.Adj D.b D.c ∨ G.Adj D.v D.w := by
+  have atNeighbor {z : V} (r : FourPath G D.v z) (hz : z=D.o ∨ z=D.b) :
+      vertices r=D.region ∨ G.Adj D.b D.c ∨ G.Adj D.v D.w := by
+    rcases hz with rfl|rfl
+    · rcases pole_edge D (cubic _) no4 no8 r.reverse with eq|chord
+      · exact .inl ((vertices_reverse r).symm.trans eq)
+      · exact .inr (.inl chord)
+    · exact long_edge D cubic no4 no8 r
+  by_cases atEnd : t=D.o ∨ t=D.b
+  · exact atNeighbor p atEnd
+  have h := D.separate
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at h nd
+  have first : p.first=D.o ∨ p.first=D.b := by
+    have poss := three_neighbors (cubic _) (by grind) (by grind) (by grind)
+      D.ov.symm D.vb st p.left
+    grind
+  simpa only [vertices_shift] using (atNeighbor (shift st p) first)
+
+def Presented (G : SimpleGraph V) (x : V) (A : Set V) :=
+  ∃ t, ∃ p : FourPath G x t, G.Adj x t ∧ vertices p=A
+
+def Dyad.carrier (D : Dyad G) : Set V := {D.o,D.u,D.z,D.v,D.b,D.w,D.c}
+
+theorem Dyad.flip_carrier (D : Dyad G) : D.flip.carrier=D.carrier := by
+  ext; simp [Dyad.flip,Dyad.carrier]; tauto
+
+private theorem no_center_edge (no4 : ¬cycleGraph 4 ⊑ G) (st : G.Adj s t) (p : FourPath G s t) :
+    ¬G.Adj t p.middle := by
+  intro h
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd
+  exact nd.2.1.2.2 (unique_middle no4 nd.1.2.1 p.left p.leftMid st h)
+
+private theorem dyad_of_first (no4 : ¬cycleGraph 4 ⊑ G) (st : G.Adj s t)
+    (p q : FourPath G s t) (first : p.first=q.first) (distinct : vertices p≠vertices q) :
+    ∃ D : Dyad G, s∈D.carrier ∧ t∈D.carrier := by
+  have nd := p.distinct
+  have nq := q.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd nq
+  have last : p.last≠q.last := fun eq => distinct (congrArg vertices (determined no4 p q first eq))
+  have mid : p.middle≠q.middle := by
+    intro eq
+    exact last (unique_middle no4 nd.2.2.1.2 p.midRight p.right (eq ▸ q.midRight) q.right)
+  have cross (a b : FourPath G s t) : a.middle≠b.last :=
+    fun eq => no_center_edge no4 st a (eq ▸ b.right.symm)
+  let D : Dyad G :=
+    ⟨p.first,s,t,p.middle,p.last,q.middle,q.last,p.left.symm,st,p.leftMid,p.midRight,p.right,
+      first ▸ q.leftMid,q.midRight,q.right,by
+        simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]
+        grind⟩
+  exact ⟨D,by simp [D,Dyad.carrier],by simp [D,Dyad.carrier]⟩
+
+private theorem dyad_of_edge (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (st : G.Adj s t) (p q : FourPath G s t) (distinct : vertices p≠vertices q) :
+    ∃ D : Dyad G, s∈D.carrier := by
+  rcases pentagon_overlap no4 no8 st p q with first|last
+  · obtain ⟨D,h,_⟩ := dyad_of_first no4 st p q first distinct
+    exact ⟨D,h⟩
+  · obtain ⟨D,_,h⟩ := dyad_of_first no4 st.symm p.reverse q.reverse last (by simpa using distinct)
+    exact ⟨D,h⟩
+
+private theorem presented_common_edge [Fintype V] [DecidableRel G.Adj]
+    (low : G.degree s≤3) {A B : Set V} (hp : Presented G s A) (hq : Presented G s B) :
+    ∃ t, G.Adj s t ∧ ∃ p q : FourPath G s t, vertices p=A ∧ vertices q=B := by
+  obtain ⟨t,p,st,rfl⟩ := hp
+  obtain ⟨z,q,sz,rfl⟩ := hq
+  by_cases tz : t=z
+  · subst z; exact ⟨t,st,p,q,rfl,rfl⟩
+  by_cases ft : q.first=t
+  · exact ⟨t,st,p,ft ▸ shift sz q,rfl,by subst t; exact vertices_shift sz q⟩
+  have pn := p.distinct
+  have qn := q.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at pn qn
+  have pos := three_neighbors low tz (Ne.symm ft) (Ne.symm qn.2.1.2.2) st sz q.left p.left
+  rcases pos.resolve_left pn.2.1.2.2 with eq|eq
+  · exact ⟨z,sz,eq ▸ shift st p,q,by subst z; exact vertices_shift st p,rfl⟩
+  · have same {a b : V} (e : a=b) (r : FourPath G s a) :
+        vertices (e ▸ r : FourPath G s b)=vertices r := by subst b; rfl
+    exact ⟨q.first,q.left,eq ▸ shift st p,shift sz q,(same eq _).trans (vertices_shift st p),vertices_shift sz q⟩
+
+/-- Any two distinct pentagons meeting at a subcubic vertex give a dyad
+through that vertex once squares and octagons have been excluded. -/
+theorem dyad_at [Fintype V] [DecidableRel G.Adj] (s : V) (low : G.degree s≤3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (two : ∃ A B : Set V, A≠B ∧ Presented G s A ∧ Presented G s B) :
+    ∃ D : Dyad G, s∈D.carrier := by
+  obtain ⟨A,B,ne,hp,hq⟩ := two
+  obtain ⟨t,st,p,q,eq,eq'⟩ := presented_common_edge low hp hq
+  exact dyad_of_edge no4 no8 st p q (fun h => ne (eq.symm.trans (h.trans eq')))
+
+/-- Rotate a copy of the five-cycle to start at a specified vertex. -/
+theorem present_copy (c : (cycleGraph 5).Copy G) {x : V} (hx : x∈Set.range c) :
+    Presented G x (Set.range c) := by
+  obtain ⟨i,rfl⟩ := hx
+  let f : Fin 5 ↪ V := ⟨fun j => c (i+j),fun _ _ h => add_left_cancel (c.injective h)⟩
+  have edge (j : Fin 5) : G.Adj (f j) (f (j+1)) := by
+    apply c.toHom.map_adj
+    apply cycleGraph_adj.mpr
+    right; abel
+  let p : FourPath G (f 0) (f 4) := ⟨f 1,f 2,f 3,edge 0,edge 1,edge 2,edge 3,by simp⟩
+  have start : f 0=c i := congrArg c (add_zero _)
+  rw [←start]
+  refine ⟨f 4,p,(edge 4).symm,?_⟩
+  ext x
+  change x∈({f 0,f 1,f 2,f 3,f 4} : Set V) ↔ x∈Set.range c
+  constructor
+  · intro hx
+    simp only [Set.mem_insert_iff,Set.mem_singleton_iff] at hx
+    rcases hx with rfl|rfl|rfl|rfl|rfl <;> exact ⟨_,rfl⟩
+  · rintro ⟨j,rfl⟩
+    have eq : f (j-i)=c j := congrArg c (by abel)
+    rw [←eq]
+    generalize j-i=k
+    fin_cases k <;> simp
+
+private def Trapped (G : SimpleGraph V) (S : Set V) (s t : V) :=
+  ∀ p : FourPath G s t, vertices p⊆S
+
+private theorem Trapped.symm {S : Set V} (h : Trapped G S s t) : Trapped G S t s :=
+  fun p => by simpa using h p.reverse
+
+private theorem trapped_by_pair [Fintype V] [DecidableRel G.Adj] {S : Set V}
+    (low : G.degree s≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G) (st : G.Adj s t)
+    (p q : FourPath G s t) (sep : p.first≠q.first) (pin : vertices p⊆S) (qin : vertices q⊆S) :
+    Trapped G S s t := by
+  intro r
+  have nd (w : FourPath G s t) : w.first≠t := by
+    have hn := w.distinct; simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at hn
+    exact hn.2.1.2.2
+  have same := (pentagon_overlap no4 no8 st p q).resolve_left sep
+  rcases (three_neighbors low sep (nd p) (nd q) p.left q.left st r.left) with h|h|h
+  · have last := (pentagon_overlap no4 no8 st r q).resolve_left (fun e => sep (h.symm.trans e))
+    exact determined no4 r p h (last.trans same.symm) ▸ pin
+  · have last := (pentagon_overlap no4 no8 st r p).resolve_left (fun e => sep (e.symm.trans h))
+    exact determined no4 r q h (last.trans same) ▸ qin
+  · exact (nd r h).elim
+
+private theorem trapped_between_two [Fintype V] [DecidableRel G.Adj] {S : Set V} {a b : V}
+    (low : G.degree s≤3) (ab : a≠b) (sa : G.Adj s a) (sb : G.Adj s b)
+    (first : Trapped G S s a) (second : Trapped G S s b) (st : G.Adj s t) (p : FourPath G s t) :
+    vertices p⊆S := by
+  by_cases ta : t=a
+  · subst t; exact first p
+  by_cases tb : t=b
+  · subst t; exact second p
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd
+  rcases three_neighbors low ab (Ne.symm ta) (Ne.symm tb) sa sb st p.left with h|h|h
+  · exact (turn_vertices st p h) ▸ first.symm (turn st p h)
+  · exact (turn_vertices st p h) ▸ second.symm (turn st p h)
+  · exact (nd.2.1.2.2 h).elim
+
+private theorem trapped_triangle [Fintype V] [DecidableRel G.Adj] {S : Set V} {a b c : V}
+    (low : G.degree s≤3) (no4 : ¬cycleGraph 4 ⊑ G) (ab : a≠b) (ac : a≠c) (bc : b≠c)
+    (sa : G.Adj s a) (sb : G.Adj s b) (sc : G.Adj s c) (link : G.Adj b c)
+    (safe : Trapped G S s a) (st : G.Adj s t) (p : FourPath G s t) : vertices p⊆S := by
+  by_cases ta : t=a
+  · subst t; exact safe p
+  by_cases fa : p.first=a
+  · exact (turn_vertices st p fa) ▸ safe.symm (turn st p fa)
+  have nd := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at nd
+  have exclude : ¬G.Adj p.first t := by
+    intro chord
+    exact nd.2.2.1.2 (unique_middle no4 nd.2.1.2.1 p.leftMid p.midRight chord p.right.symm)
+  have x := (three_neighbors low ab ac bc sa sb sc st).resolve_left ta
+  have y := (three_neighbors low ab ac bc sa sb sc p.left).resolve_left fa
+  grind [SimpleGraph.Adj.symm]
+
+/-- An embedded seven-vertex piece contains every pentagon touching it. -/
+theorem trapped_cell [Fintype V] [DecidableRel G.Adj] (f : Fin 7 ↪ V) (cell : Erdos64PentagonBlocks.Cell G f)
+    (low : ∀ x, G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (x : V) (hx : x∈Set.range f) {A : Set V} (pent : Presented G x A) : A⊆Set.range f := by
+  obtain ⟨e01,e02,e03,e14,e25,e36,e45,e56,e64⟩ := cell
+  have build {i j a b c d e z : Fin 7} (edge : G.Adj (f i) (f j)) (distinct : a≠d)
+      (P : FourPath G (f i) (f j)) (Pcoords : P.first=f a ∧ P.middle=f b ∧ P.last=f c)
+      (Q : FourPath G (f i) (f j)) (Qcoords : Q.first=f d ∧ Q.middle=f e ∧ Q.last=f z) :
+      Trapped G (Set.range f) (f i) (f j) := by
+    refine trapped_by_pair (low _) no4 no8 edge P Q (by rw [Pcoords.1,Qcoords.1]; simpa) ?_ ?_
+    · simp [vertices,Pcoords.1,Pcoords.2.1,Pcoords.2.2,Set.insert_subset_iff]
+    · simp [vertices,Qcoords.1,Qcoords.2.1,Qcoords.2.2,Set.insert_subset_iff]
+  have h01 : Trapped G (Set.range f) (f 0) (f 1) :=
+    build (a:=2) (b:=5) (c:=4) (d:=3) (e:=6) (z:=4) e01 (by decide)
+      ⟨f 2,f 5,f 4,e02,e25,e45.symm,e14.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 3,f 6,f 4,e03,e36,e64,e14.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+  have h41 : Trapped G (Set.range f) (f 4) (f 1) :=
+    build (a:=5) (b:=2) (c:=0) (d:=6) (e:=3) (z:=0) e14.symm (by decide)
+      ⟨f 5,f 2,f 0,e45,e25.symm,e02.symm,e01,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 6,f 3,f 0,e64.symm,e36.symm,e03.symm,e01,by simp⟩ ⟨rfl,rfl,rfl⟩
+  have h02 : Trapped G (Set.range f) (f 0) (f 2) :=
+    build (a:=1) (b:=4) (c:=5) (d:=3) (e:=6) (z:=5) e02 (by decide)
+      ⟨f 1,f 4,f 5,e01,e14,e45,e25.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 3,f 6,f 5,e03,e36,e56.symm,e25.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+  have h52 : Trapped G (Set.range f) (f 5) (f 2) :=
+    build (a:=4) (b:=1) (c:=0) (d:=6) (e:=3) (z:=0) e25.symm (by decide)
+      ⟨f 4,f 1,f 0,e45.symm,e14.symm,e01.symm,e02,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 6,f 3,f 0,e56,e36.symm,e03.symm,e02,by simp⟩ ⟨rfl,rfl,rfl⟩
+  have h03 : Trapped G (Set.range f) (f 0) (f 3) :=
+    build (a:=1) (b:=4) (c:=6) (d:=2) (e:=5) (z:=6) e03 (by decide)
+      ⟨f 1,f 4,f 6,e01,e14,e64.symm,e36.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 2,f 5,f 6,e02,e25,e56,e36.symm,by simp⟩ ⟨rfl,rfl,rfl⟩
+  have h63 : Trapped G (Set.range f) (f 6) (f 3) :=
+    build (a:=4) (b:=1) (c:=0) (d:=5) (e:=2) (z:=0) e36.symm (by decide)
+      ⟨f 4,f 1,f 0,e64,e14.symm,e01.symm,e03,by simp⟩ ⟨rfl,rfl,rfl⟩
+      ⟨f 5,f 2,f 0,e56.symm,e25.symm,e02.symm,e03,by simp⟩ ⟨rfl,rfl,rfl⟩
+  obtain ⟨i,rfl⟩ := hx
+  obtain ⟨t,p,st,rfl⟩ := pent
+  fin_cases i
+  · exact trapped_between_two (low _) (by simp) e01 e02 h01 h02 st p
+  · exact trapped_between_two (low _) (by simp) e01.symm e14 h01.symm h41.symm st p
+  · exact trapped_between_two (low _) (by simp) e02.symm e25 h02.symm h52.symm st p
+  · exact trapped_between_two (low _) (by simp) e03.symm e36 h03.symm h63.symm st p
+  · exact trapped_triangle (low _) no4 (by simp) (by simp) (by simp) e14.symm e45 e64.symm e56 h41 st p
+  · exact trapped_triangle (low _) no4 (by simp) (by simp) (by simp) e25.symm e45.symm e56 e64.symm h52 st p
+  · exact trapped_triangle (low _) no4 (by simp) (by simp) (by simp) e36.symm e64 e56.symm e45 h63 st p
+
+end Erdos64PentagonClusters
+
+namespace Erdos64DyadCover
+open SimpleGraph Erdos64PentagonClusters Erdos64FourPaths Erdos64DyadFactor
+variable {V : Type*} {G : SimpleGraph V} {s t : V}
+
+private theorem three_neighbors [Fintype V] [DecidableRel G.Adj] {s a b c x : V}
+    (degree : G.degree s≤3) (ab : a≠b) (ac : a≠c) (bc : b≠c)
+    (sa : G.Adj s a) (sb : G.Adj s b) (sc : G.Adj s c) (sx : G.Adj s x) :
+    x=a ∨ x=b ∨ x=c := by
+  classical
+  have eq : ({a,b,c} : Finset V) = G.neighborFinset s := by
+    apply Finset.eq_of_subset_of_card_le
+    · simpa [Finset.insert_subset_iff,G.mem_neighborFinset] using And.intro sa (And.intro sb sc)
+    · simpa [ab,ac,bc] using degree
+  simpa [←eq] using ((G.mem_neighborFinset _ _).mpr sx)
+
+private theorem cell_of_chord (D : Dyad G) (chord : G.Adj D.b D.c) :
+    ∃ f : Fin 7 ↪ V, Erdos64PentagonBlocks.Cell G f ∧ Set.range f=D.carrier := by
+  let L := [D.o,D.u,D.v,D.w,D.z,D.b,D.c]
+  have hn : L.Nodup := by
+    have h := D.separate
+    simp only [L,List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at h ⊢
+    grind
+  let f : Fin 7 ↪ V := ⟨L.get,hn.injective_get⟩
+  refine ⟨f,⟨D.ou,D.ov,D.ow,D.uz,D.vb,D.wc,D.bz.symm,chord,D.cz⟩,?_⟩
+  ext x
+  change (∃ i : Fin L.length, L.get i=x) ↔ _
+  rw [←List.mem_iff_get (l := L)]
+  simp [L,Dyad.carrier]; tauto
+
+private theorem copy_of_pentagon (st : G.Adj s t) (p : FourPath G s t) :
+    ∃ c : (cycleGraph 5).Copy G, Set.range c=vertices p := by
+  let L := [s,p.first,p.middle,p.last,t]
+  let f : Fin 5 ↪ V := ⟨L.get,p.distinct.injective_get⟩
+  have next (i : Fin 5) : G.Adj (f i) (f (i+1)) := by
+    fin_cases i <;> first | exact p.left | exact p.leftMid | exact p.midRight | exact p.right | exact st.symm
+  let c : (cycleGraph 5).Copy G := ⟨⟨f,by
+    intro i j h
+    rcases cycleGraph_adj.mp h with h|h
+    · have eq : i=j+1 := by rw [←h]; abel
+      exact eq ▸ (next j).symm
+    · have eq : j=i+1 := by rw [←h]; abel
+      exact eq ▸ next i⟩,f.injective⟩
+  refine ⟨c,?_⟩; ext x
+  change (∃ i : Fin L.length, L.get i=x) ↔ _
+  rw [←List.mem_iff_get (l:=L)]; simp [L,vertices]
+
+def swapArms (D : Dyad G) : Dyad G :=
+  ⟨D.o,D.u,D.z,D.w,D.c,D.v,D.b,D.ou,D.uz,D.ow,D.wc,D.cz,D.ov,D.vb,D.bz,by
+    have h := D.separate
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at h ⊢
+    grind⟩
+
+theorem swap_carrier (D : Dyad G) : (swapArms D).carrier=D.carrier := by
+  ext; simp [swapArms,Dyad.carrier]; tauto
+
+private theorem region_sub (D : Dyad G) : D.region⊆D.carrier := by
+  intro x hx; simp [Dyad.region,Dyad.carrier] at hx ⊢; tauto
+
+private theorem touches [Fintype V] [DecidableRel G.Adj] (low : G.degree s≤3)
+    {a b : V} (ab : a≠b) (sa : G.Adj s a) (sb : G.Adj s b)
+    (C : (cycleGraph 5).Copy G) (hs : s∈Set.range C) :
+    a∈Set.range C ∨ b∈Set.range C := by
+  obtain ⟨t,p,st,eq⟩ := present_copy C hs
+  have mt : t∈Set.range C := by rw [←eq]; simp [vertices]
+  have mf : p.first∈Set.range C := by rw [←eq]; simp [vertices]
+  by_cases ta : t=a
+  · exact .inl (ta ▸ mt)
+  by_cases tb : t=b
+  · exact .inr (tb ▸ mt)
+  have hn := p.distinct
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or] at hn
+  rcases three_neighbors low ab (Ne.symm ta) (Ne.symm tb) sa sb st p.left with h|h|h
+  · exact .inl (h ▸ mf)
+  · exact .inr (h ▸ mf)
+  · exact (hn.2.1.2.2 h).elim
+
+/-- Every pentagon that meets a dyad is contained in its seven vertices. -/
+theorem trapped_dyad [Fintype V] [DecidableRel G.Adj] (D : Dyad G)
+    (low : ∀ x, G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (C : (cycleGraph 5).Copy G) {x : V} (hx : x∈D.carrier) (hc : x∈Set.range C) :
+    Set.range C⊆D.carrier := by
+  have closed (E : Dyad G) (same : E.carrier=D.carrier) (chord : G.Adj E.b E.c) :
+      Set.range C⊆D.carrier := by
+    obtain ⟨f,cell,eq⟩ := cell_of_chord E chord
+    rw [←same,←eq] at hx ⊢
+    exact trapped_cell f cell low no4 no8 x hx (present_copy C hc)
+  by_cases bc : G.Adj D.b D.c
+  · exact closed D rfl bc
+  by_cases vw : G.Adj D.v D.w
+  · exact closed D.flip D.flip_carrier vw
+  have atTip (E : Dyad G) (same : E.carrier=D.carrier)
+      (absent : ¬(G.Adj E.b E.c ∨ G.Adj E.v E.w)) (he : E.v∈Set.range C) :
+      Set.range C⊆D.carrier := by
+    obtain ⟨t,p,st,eq⟩ := present_copy C he
+    rw [←eq,(through_long_arm E low no4 no8 st p).resolve_right absent,←same]
+    exact region_sub E
+  have v := atTip D rfl (not_or_intro bc vw)
+  have b := atTip D.flip D.flip_carrier (not_or_intro vw bc)
+  have w := atTip (swapArms D) (swap_carrier D)
+    (not_or_intro (fun a => bc a.symm) (fun a => vw a.symm))
+  have c := atTip (swapArms D).flip ((swapArms D).flip_carrier.trans (swap_carrier D))
+    (not_or_intro (fun a => vw a.symm) (fun a => bc a.symm))
+  have sep := D.separate
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at sep
+  have o (h : D.o∈Set.range C) := (touches (low _) (by grind) D.ov D.ow C h).elim v w
+  have z (h : D.z∈Set.range C) := (touches (low _) (by grind) D.bz.symm D.cz.symm C h).elim b c
+  have u (h : D.u∈Set.range C) := (touches (low _) (by grind) D.ou.symm D.uz C h).elim o z
+  simp only [Dyad.carrier,Set.mem_insert_iff,Set.mem_singleton_iff] at hx
+  rcases hx with rfl|rfl|rfl|rfl|rfl|rfl|rfl
+  exacts [o hc,u hc,z hc,v hc,b hc,w hc,c hc]
+
+private theorem with_pole (D : Dyad G) {x : V} (hx : x∈D.carrier) :
+    ∃ C : (cycleGraph 5).Copy G,D.o∈Set.range C ∧ x∈Set.range C := by
+  have sep := D.separate
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at sep
+  let p : FourPath G D.o D.v := ⟨D.u,D.z,D.b,D.ou,D.uz,D.bz.symm,D.vb.symm,by
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  let q : FourPath G D.o D.w := ⟨D.u,D.z,D.c,D.ou,D.uz,D.cz.symm,D.wc.symm,by
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  obtain ⟨P,hp⟩ := copy_of_pentagon D.ov p
+  obtain ⟨Q,hq⟩ := copy_of_pentagon D.ow q
+  have either : x∈Set.range P ∨ x∈Set.range Q := by
+    simp [hp,hq,vertices,p,q,Dyad.carrier] at hx ⊢
+    tauto
+  exact either.elim (fun h => ⟨P,by simp [hp,vertices,p],h⟩)
+    (fun h => ⟨Q,by simp [hq,vertices,q],h⟩)
+
+theorem dyads_equal [Fintype V] [DecidableRel G.Adj] (D E : Dyad G)
+    (low : ∀ x, G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    {x : V} (hd : x∈D.carrier) (he : x∈E.carrier) : D.carrier=E.carrier := by
+  have sub {A B : Dyad G} (xa : x∈A.carrier) (xb : x∈B.carrier) : A.carrier⊆B.carrier := by
+    obtain ⟨p,root,through⟩ := with_pole A xa
+    have placed := trapped_dyad B low no4 no8 p xb through root
+    intro y hy
+    obtain ⟨q,root',through'⟩ := with_pole A hy
+    exact trapped_dyad B low no4 no8 q placed root' through'
+  exact Set.Subset.antisymm (sub hd he) (sub he hd)
+
+end Erdos64DyadCover
+
+namespace Erdos64MixedPartition
+open SimpleGraph Erdos64PentagonClusters Erdos64FourPaths Erdos64DyadCover
+variable {V : Type*} {G : SimpleGraph V} {s t : V}
+
+private theorem copy_of_pentagon (st : G.Adj s t) (p : FourPath G s t) :
+    ∃ c : (cycleGraph 5).Copy G, Set.range c=vertices p := by
+  let L := [s,p.first,p.middle,p.last,t]
+  let f : Fin 5 ↪ V := ⟨L.get,p.distinct.injective_get⟩
+  have next (i : Fin 5) : G.Adj (f i) (f (i+1)) := by
+    fin_cases i <;> first | exact p.left | exact p.leftMid | exact p.midRight | exact p.right | exact st.symm
+  let c : (cycleGraph 5).Copy G := ⟨⟨f,by
+    intro i j h
+    rcases cycleGraph_adj.mp h with h|h
+    · have eq : i=j+1 := by rw [←h]; abel
+      exact eq ▸ (next j).symm
+    · have eq : j=i+1 := by rw [←h]; abel
+      exact eq ▸ next i⟩,f.injective⟩
+  refine ⟨c,?_⟩; ext x
+  change (∃ i : Fin L.length, L.get i=x) ↔ _
+  rw [←List.mem_iff_get (l:=L)]; simp [L,vertices]
+
+
+def Isolated (c : (cycleGraph 5).Copy G) : Prop :=
+  ∀ q : (cycleGraph 5).Copy G,Set.range q≠Set.range c →
+    Disjoint (Set.range c) (Set.range q)
+
+theorem dyad_pentagons (D : Dyad G) : ∃ P Q : (cycleGraph 5).Copy G,
+    Set.range P ≠ Set.range Q ∧ D.o∈Set.range P ∧ D.o∈Set.range Q ∧
+    D.carrier=Set.range P ∪ Set.range Q := by
+  have sep := D.separate
+  simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true] at sep
+  let p : FourPath G D.o D.v := ⟨D.u,D.z,D.b,D.ou,D.uz,D.bz.symm,D.vb.symm,by
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  let q : FourPath G D.o D.w := ⟨D.u,D.z,D.c,D.ou,D.uz,D.cz.symm,D.wc.symm,by
+    simp only [List.nodup_cons,List.mem_cons,List.not_mem_nil,or_false,not_or,List.nodup_nil,and_true]; grind⟩
+  obtain ⟨P,hp⟩ := copy_of_pentagon D.ov p
+  obtain ⟨Q,hq⟩ := copy_of_pentagon D.ow q
+  have different : Set.range P≠Set.range Q := by
+    intro h
+    have left : D.v∈Set.range P := by simp [hp,vertices,p]
+    have right : D.v∈Set.range Q := h ▸ left
+    simp [hq,vertices,q] at right
+    grind
+  refine ⟨P,Q,different,by simp [hp,vertices,p],by simp [hq,vertices,q],?_⟩
+  ext x
+  simp [hp,hq,vertices,p,q,Dyad.carrier]
+  tauto
+
+private theorem isolated_eq {p q : (cycleGraph 5).Copy G} (iso : Isolated p) {x : V}
+    (hp : x∈Set.range p) (hq : x∈Set.range q) : Set.range p=Set.range q := by
+  by_contra h
+  exact Set.disjoint_left.mp (iso q (Ne.symm h)) hp hq
+
+theorem separate (D : Dyad G) (p : (cycleGraph 5).Copy G) (iso : Isolated p) :
+    Disjoint D.carrier (Set.range p) := by
+  apply Set.disjoint_left.mpr
+  intro x hd hx
+  obtain ⟨a,b,ne,oa,ob,cover⟩ := dyad_pentagons D
+  rw [cover] at hd
+  have root : D.o∈Set.range p := by
+    rcases hd with ha|hb
+    · rw [isolated_eq iso hx ha];exact oa
+    · rw [isolated_eq iso hx hb];exact ob
+  exact ne ((isolated_eq iso root oa).symm.trans (isolated_eq iso root ob))
+
+def Piece (G : SimpleGraph V) (S : Set V) : Prop :=
+  (∃ D : Dyad G,D.carrier=S) ∨
+    ∃ p : (cycleGraph 5).Copy G,Isolated p ∧ Set.range p=S
+
+theorem exists_piece [Fintype V] [DecidableRel G.Adj] (low : ∀ x,G.degree x≤3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (cover : ∀ x,∃ p : (cycleGraph 5).Copy G,x∈Set.range p) (x : V) :
+    ∃ S : Set V,Piece G S ∧ x∈S := by
+  classical
+  obtain ⟨p,hx⟩ := cover x
+  by_cases iso : Isolated p
+  · exact ⟨_,.inr ⟨p,iso,rfl⟩,hx⟩
+  unfold Isolated at iso
+  push Not at iso
+  obtain ⟨q,ne,touch⟩ := iso
+  rw [Set.disjoint_left] at touch
+  push Not at touch
+  obtain ⟨y,hp,hq⟩ := touch
+  obtain ⟨D,hy⟩ := dyad_at y (low _) no4 no8
+    ⟨_,_,Ne.symm ne,present_copy p hp,present_copy q hq⟩
+  exact ⟨_,.inl ⟨D,rfl⟩,trapped_dyad D low no4 no8 p hy hp hx⟩
+
+/-- Even when isolated pentagons and dyads coexist, each vertex has a
+unique piece carrier. -/
+theorem partition [Fintype V] [DecidableRel G.Adj] (low : ∀ x,G.degree x≤3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (cover : ∀ x,∃ p : (cycleGraph 5).Copy G,x∈Set.range p) (x : V) :
+    ∃! S : Set V,Piece G S ∧ x∈S := by
+  obtain ⟨S,pS,hx⟩ := exists_piece low no4 no8 cover x
+  refine ⟨S,⟨pS,hx⟩,?_⟩
+  rintro T ⟨pt,ht⟩
+  rcases pt with ⟨D,rfl⟩|⟨p,ip,rfl⟩ <;>
+    rcases pS with ⟨E,rfl⟩|⟨q,iq,rfl⟩
+  · exact dyads_equal D E low no4 no8 ht hx
+  · exact (Set.disjoint_left.mp (separate D q iq) ht hx).elim
+  · exact (Set.disjoint_left.mp (separate E p ip) hx ht).elim
+  · exact isolated_eq ip ht hx
+
+end Erdos64MixedPartition
+
+/- Extract the physical wires of the mixed pentagon/dyad partition in a cubic graph. -/
+namespace Erdos64MixedNetwork
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64DyadFactor.Node
+open Erdos64PentagonClusters Erdos64MixedPartition Erdos64MixedRings Erdos64MixedPieces
+open Erdos64MixedSpectrum Erdos64MixedLocal
+variable {V : Type*} {G : SimpleGraph V}
+
+private def coord : Node → Fin 7
+  | pole false => 0
+  | mid => 1
+  | pole true => 2
+  | side false false => 3
+  | side false true => 4
+  | side true false => 5
+  | side true true => 6
+
+private def decode : Fin 7 → Node :=
+  ![pole false,mid,pole true,side false false,side false true,side true false,side true true]
+
+private def coords : Node ≃ Fin 7 where
+  toFun := coord
+  invFun := decode
+  left_inv n := by
+    cases n with
+    | mid => rfl
+    | pole b => cases b <;> rfl
+    | side w b => cases w <;> cases b <;> rfl
+  right_inv i := by fin_cases i <;> rfl
+
+private def label (D : Dyad G) : Node ↪ V :=
+  coords.toEmbedding.trans
+    (show Fin 7 ↪ V from ⟨[D.o,D.u,D.z,D.v,D.b,D.w,D.c].get,D.separate.injective_get⟩)
+
+private theorem label_range (D : Dyad G) : Set.range (label D)=D.carrier := by
+  let L := [D.o,D.u,D.z,D.v,D.b,D.w,D.c]
+  ext x
+  change (∃ n, L.get (coords n)=x) ↔ _
+  calc
+    _ ↔ ∃ i : Fin L.length,L.get i=x := by
+      constructor
+      · rintro ⟨n,h⟩; exact ⟨coords n,h⟩
+      · rintro ⟨i,h⟩; exact ⟨coords.symm i,by simpa using h⟩
+    _ ↔ _ := by rw [←List.mem_iff_get (l:=L)]; simp [L,Dyad.carrier]
+
+private theorem label_edges (D : Dyad G) (a b : Node) (h : Edge a b) :
+    G.Adj (label D a) (label D b) := by
+  have short (i : Bool) : G.Adj (label D mid) (label D (pole i)) := by
+    cases i; exact D.ou.symm; exact D.uz
+  have tip (w i : Bool) : G.Adj (label D (pole i)) (label D (side w i)) := by
+    cases w <;> cases i
+    exacts [D.ov,D.bz.symm,D.ow,D.cz.symm]
+  have arm (w i j : Bool) (ne : i≠j) : G.Adj (label D (side w i)) (label D (side w j)) := by
+    cases i <;> cases j <;> try contradiction
+    · cases w; exact D.vb; exact D.wc
+    · cases w; exact D.vb.symm; exact D.wc.symm
+  cases a <;> cases b <;> simp only [Edge] at h <;> try contradiction
+  · exact short _
+  · exact (short _).symm
+  · cases h; exact tip _ _
+  · cases h; exact (tip _ _).symm
+  · obtain ⟨rfl,ne⟩ := h; exact arm _ _ _ ne
+
+private theorem three_neighbors [Fintype V] [DecidableRel G.Adj] {s a b c x : V}
+    (degree : G.degree s≤3) (ab : a≠b) (ac : a≠c) (bc : b≠c)
+    (sa : G.Adj s a) (sb : G.Adj s b) (sc : G.Adj s c) (sx : G.Adj s x) :
+    x=a ∨ x=b ∨ x=c := by
+  classical
+  have eq : ({a,b,c} : Finset V) = G.neighborFinset s := by
+    apply Finset.eq_of_subset_of_card_le
+    · simpa [Finset.insert_subset_iff,G.mem_neighborFinset] using And.intro sa (And.intro sb sc)
+    · simpa [ab,ac,bc] using degree
+  simpa [←eq] using ((G.mem_neighborFinset _ _).mpr sx)
+
+private theorem remaining_neighbor [Fintype V] [DecidableRel G.Adj] {s a b : V}
+    (deg : G.degree s=3) (ab : a≠b) (sa : G.Adj s a) (sb : G.Adj s b) :
+    ∃! x, G.Adj s x ∧ x≠a ∧ x≠b := by
+  classical
+  have ex : ∃ x, G.Adj s x ∧ x≠a ∧ x≠b := by
+    by_contra none
+    have sub : G.neighborFinset s ⊆ {a,b} := by
+      intro x hx
+      have adj := (G.mem_neighborFinset _ _).mp hx
+      by_contra h; simp only [mem_insert,mem_singleton,not_or] at h
+      exact none ⟨x,adj,h⟩
+    have h := (card_le_card sub).trans (card_le_two (a:=a) (b:=b))
+    rw [G.card_neighborFinset_eq_degree,deg] at h; omega
+  obtain ⟨x,sx,xa,xb⟩ := ex
+  refine ⟨x,⟨sx,xa,xb⟩,?_⟩
+  rintro y ⟨sy,ya,yb⟩
+  exact ((three_neighbors deg.le ab xa.symm xb.symm sa sb sx sy).resolve_left ya).resolve_left yb
+
+private def n1 : Port → Node
+  | none => pole false
+  | some (_,b) => pole b
+
+private def n2 : Port → Node
+  | none => pole true
+  | some (w,b) => side w (!b)
+
+private theorem inner (p : Port) (x : Node) : Edge (port p) x ↔ x=n1 p ∨ x=n2 p := by
+  cases p with
+  | none => cases x with
+            | pole b => cases b <;> simp [port,Edge,n1,n2]
+            | _ => simp [port,Edge,n1,n2]
+  | some z =>
+    obtain ⟨w,b⟩ := z
+    cases x with
+    | mid => simp [port,Edge,n1,n2]
+    | pole i => simp [port,Edge,n1,n2]
+    | side t i => cases b <;> cases i <;> simp [port,Edge,n1,n2,eq_comm]
+
+private theorem internal_ne (p : Port) : n1 p≠n2 p := by
+  rcases p with _|⟨w,b⟩ <;> simp [n1,n2]
+
+private theorem port_inj : Injective port := by
+  rintro (_|⟨w,b⟩) (_|⟨v,c⟩) h <;> simp_all [port]
+
+
+def portIndex : Port → Fin 5
+  | none => 0
+  | some (false,false) => 1
+  | some (false,true) => 2
+  | some (true,false) => 3
+  | some (true,true) => 4
+
+def numbering : Fin 5 ≃ Port where
+  toFun := ![none,some (false,false),some (false,true),some (true,false),some (true,true)]
+  invFun := portIndex
+  left_inv i := by fin_cases i <;> rfl
+  right_inv j := by
+    obtain _|⟨w,b⟩ := j
+    · rfl
+    · cases w <;> cases b <;> rfl
+
+inductive Tile (G : SimpleGraph V) where
+  | pent (c : (cycleGraph 5).Copy G) (isolated : Isolated c)
+  | theta (f : Node ↪ V) (edges : ∀ x y,Edge x y → G.Adj (f x) (f y))
+
+def Tile.carrier : Tile G → Set V
+  | .pent c _ => Set.range c
+  | .theta f _ => Set.range f
+
+def Tile.point : Tile G → Fin 5 ↪ V
+  | .pent c _ => ⟨c,c.injective⟩
+  | .theta f _ => (numbering.toEmbedding.trans ⟨port,port_inj⟩).trans f
+
+def Tile.isPent : Tile G → Prop
+  | .pent .. => True
+  | .theta .. => False
+
+theorem Tile.mem (T : Tile G) (i : Fin 5) : T.point i∈T.carrier := by
+  cases T <;> exact ⟨_,rfl⟩
+
+private theorem pent_edges (c : (cycleGraph 5).Copy G) (i : Fin 5) :
+    G.Adj (c i) (c (i+1)) := c.toHom.map_adj (cycleGraph_adj.mpr (.inr (by abel)))
+
+private theorem pent_prev (c : (cycleGraph 5).Copy G) (i : Fin 5) :
+    G.Adj (c i) (c (i-1)) := by simpa using (pent_edges c (i-1)).symm
+
+private theorem distinct_neighbors (i : Fin 5) : i+1≠i-1 := by fin_cases i <;> decide
+
+/-- A port has two distinct prescribed neighbors, both inside its own piece. -/
+theorem Tile.neighbors (T : Tile G) (i : Fin 5) :
+    ∃ a b : V,a∈T.carrier ∧ b∈T.carrier ∧ a≠b ∧ G.Adj (T.point i) a ∧ G.Adj (T.point i) b := by
+  cases T with
+  | pent c iso =>
+    exact ⟨_,_,⟨i+1,rfl⟩,⟨i-1,rfl⟩,c.injective.ne (distinct_neighbors i),pent_edges c i,pent_prev c i⟩
+  | theta f edge =>
+    let p := numbering i
+    exact ⟨_,_,⟨n1 p,rfl⟩,⟨n2 p,rfl⟩,f.injective.ne (internal_ne p),
+      edge _ _ ((inner p _).mpr (.inl rfl)),edge _ _ ((inner p _).mpr (.inr rfl))⟩
+
+theorem Tile.outside_unique [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (T : Tile G) (i : Fin 5) {x y : V} (hx : x∉T.carrier) (hy : y∉T.carrier)
+    (ax : G.Adj (T.point i) x) (ay : G.Adj (T.point i) y) : x=y := by
+  obtain ⟨a,b,ha,hb,ab,sa,sb⟩ := T.neighbors i
+  have xa : x≠a := fun e => hx (e ▸ ha)
+  have xb : x≠b := fun e => hx (e ▸ hb)
+  have ya : y≠a := fun e => hy (e ▸ ha)
+  have yb : y≠b := fun e => hy (e ▸ hb)
+  exact (((three_neighbors (cubic _).le ab xa.symm xb.symm sa sb ax ay).resolve_left ya).resolve_left yb).symm
+
+private theorem pole_neighbors [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (f : Node ↪ V) (edges : ∀ a b, Edge a b → G.Adj (f a) (f b))
+    {i : Bool} {v : V} (h : G.Adj (f (pole i)) v) :
+    v=f mid ∨ v=f (side false i) ∨ v=f (side true i) :=
+  three_neighbors (cubic _).le (by simp) (by simp) (by simp)
+    (edges _ _ (show Edge (pole i) mid from trivial))
+    (edges _ _ (show Edge (pole i) (side false i) from rfl))
+    (edges _ _ (show Edge (pole i) (side true i) from rfl)) h
+
+/-- An edge leaving a piece cannot start at a degree-three pole. -/
+theorem Tile.boundary [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (T : Tile G) {x y : V} (hx : x∈T.carrier) (hy : y∉T.carrier) (xy : G.Adj x y) :
+    ∃ i,x=T.point i := by
+  cases T with
+  | pent c iso => obtain ⟨i,rfl⟩ := hx;exact ⟨i,rfl⟩
+  | theta f edges =>
+    obtain ⟨n,rfl⟩ := hx
+    cases n with
+    | mid => exact ⟨0,rfl⟩
+    | side w b => refine ⟨portIndex (some (w,b)),?_⟩;cases w <;> cases b <;> rfl
+    | pole i =>
+      rcases pole_neighbors cubic f edges xy with h|h|h <;> exact (hy ⟨_,h.symm⟩).elim
+
+structure Layout (Q : Type*) (G : SimpleGraph V) where
+  tile : Q → Tile G
+  apart : ∀ q r, q≠r → Disjoint (tile q).carrier (tile r).carrier
+  cover : ∀ x, ∃ q,x∈(tile q).carrier
+
+/-- Produce an actual labeled, disjoint layout from vertexwise pentagon coverage. -/
+theorem layout_exists {V : Type} (G : SimpleGraph V) [Fintype V] [DecidableRel G.Adj]
+    (low : ∀ x,G.degree x≤3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (cover : ∀ x,∃ c : (cycleGraph 5).Copy G,x∈Set.range c) :
+    ∃ (Q : Type) (_ : Fintype Q), Nonempty (Layout Q G) := by
+  classical
+  let Q := {S : Set V // Piece G S}
+  have represent (q : Q) : ∃ T : Tile G,T.carrier=q.val := by
+    rcases q.property with ⟨D,h⟩|⟨c,iso,h⟩
+    · exact ⟨.theta (label D) (label_edges D),(label_range D).trans h⟩
+    · exact ⟨.pent c iso,h⟩
+  choose T spec using represent
+  refine ⟨Q,inferInstance,⟨T,?_,?_⟩⟩
+  · intro q r ne
+    rw [spec,spec]
+    apply Set.disjoint_left.mpr
+    intro x hq hr
+    obtain ⟨S,_,uniq⟩ := partition low no4 no8 cover x
+    exact ne (Subtype.ext ((uniq q.val ⟨q.property,hq⟩).trans (uniq r.val ⟨r.property,hr⟩).symm))
+  · intro x
+    obtain ⟨S,hS,hx⟩ := exists_piece low no4 no8 cover x
+    let q : Q := ⟨S,hS⟩
+    exact ⟨q,by rw [spec];exact hx⟩
+
+variable {Q : Type*}
+
+def Layout.loc (L : Layout Q G) (z : Q × Fin 5) := (L.tile z.1).point z.2
+
+theorem Layout.loc_inj (L : Layout Q G) : Injective L.loc := by
+  rintro ⟨q,i⟩ ⟨r,j⟩ eq
+  have qr : q=r := by
+    by_contra ne
+    exact Set.disjoint_left.mp (L.apart q r ne) ((L.tile q).mem i)
+      (show L.loc (q,i)∈(L.tile r).carrier by rw [eq];exact (L.tile r).mem j)
+  subst r
+  exact Prod.ext rfl ((L.tile q).point.injective eq)
+
+def Layout.Wired (L : Layout Q G) (z w : Q × Fin 5) := z.1≠w.1 ∧ G.Adj (L.loc z) (L.loc w)
+
+theorem Layout.wired_symm (L : Layout Q G) {z w} (h : L.Wired z w) : L.Wired w z :=
+  ⟨h.1.symm,h.2.symm⟩
+
+theorem Layout.wired_unique [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) {z u v} (hu : L.Wired z u) (hv : L.Wired z v) : u=v := by
+  have outside {w} (h : L.Wired z w) : L.loc w∉(L.tile z.1).carrier :=
+    fun k => Set.disjoint_left.mp (L.apart _ _ h.1) k ((L.tile w.1).mem w.2)
+  exact L.loc_inj ((L.tile z.1).outside_unique cubic z.2 (outside hu) (outside hv) hu.2 hv.2)
+
+noncomputable def Layout.mate (L : Layout Q G) (z : Q × Fin 5) : Q × Fin 5 := by
+  classical
+  exact if h : ∃ w,L.Wired z w then h.choose else z
+
+theorem Layout.mate_of_wire [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) {z w} (h : L.Wired z w) : L.mate z=w := by
+  classical
+  rw [Layout.mate,dif_pos (show ∃ w,L.Wired z w from ⟨w,h⟩)]
+  exact L.wired_unique cubic (Exists.choose_spec _) h
+
+theorem Layout.mate_involutive [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) : Involutive L.mate := by
+  classical
+  intro z
+  by_cases h : ∃ w,L.Wired z w
+  · obtain ⟨w,hw⟩ := h
+    rw [L.mate_of_wire cubic hw,L.mate_of_wire cubic (L.wired_symm hw)]
+  · have fix : L.mate z=z := by rw [Layout.mate,dif_neg h]
+    rw [fix,fix]
+
+theorem Layout.wire_of_cross (L : Layout Q G) {z : Q × Fin 5}
+    (h : z.1≠(L.mate z).1) : L.Wired z (L.mate z) := by
+  classical
+  by_cases ex : ∃ w,L.Wired z w
+  · rw [Layout.mate,dif_pos ex];exact ex.choose_spec
+  · have fix : L.mate z=z := by rw [Layout.mate,dif_neg ex]
+    exact (h (congrArg Prod.fst fix.symm)).elim
+
+theorem Layout.wire_of_outside [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) {z : Q × Fin 5} {v : V} (adj : G.Adj (L.loc z) v)
+    (out : v∉(L.tile z.1).carrier) : ∃ w, L.Wired z w ∧ L.loc w=v := by
+  obtain ⟨r,hr⟩ := L.cover v
+  have ne : z.1≠r := by rintro e;exact out (e ▸ hr)
+  have miss : L.loc z∉(L.tile r).carrier :=
+    fun h => Set.disjoint_left.mp (L.apart _ _ ne) ((L.tile z.1).mem z.2) h
+  obtain ⟨i,hi⟩ := (L.tile r).boundary cubic hr miss adj.symm
+  exact ⟨(r,i),⟨ne,by simpa only [←hi,Layout.loc] using adj⟩,hi.symm⟩
+
+
+theorem close_path {S : Set V} {x y : V} {n : ℕ} (r : InPiece G S x y n)
+    (edge : G.Adj y x) (large : 3 ≤ n) : cycleGraph n ⊑ G := by
+  obtain ⟨l,len,nd,chain,h,t,_⟩ := r
+  rw [←len]
+  apply Erdos64HexagonFactor.cycle_of_ring G l (by omega) nd chain
+  intro live
+  have he : l.head live=x := by simpa [List.head?_eq_some_head live] using h
+  have te : l.getLast live=y := by simpa [List.getLast?_eq_some_getLast live] using t
+  rwa [he,te]
+
+abbrev Tile.Path (T : Tile G) (i j : Fin 5) (n : ℕ) :=
+  InPiece G T.carrier (T.point i) (T.point j) n
+
+theorem Tile.pent_paths (T : Tile G) (p : T.isPent) {i j : Fin 5} (ne : i≠j)
+    {n : ℕ} (cost : (pentKind i j).cost n) : T.Path i j n := by
+  cases T with
+  | pent c iso => exact pentagon_paths (show Fin 5 ↪ V from ⟨c,c.injective⟩) (pent_edges c) i j ne n cost
+  | theta f edges => exact p.elim
+
+theorem Tile.dyad_paths (T : Tile G) (p : ¬T.isPent) {i j : Fin 5} (ne : i≠j)
+    {n : ℕ} (cost : (shape (numbering i) (numbering j)).cost n) : T.Path i j n := by
+  cases T with
+  | pent c iso => exact (p trivial).elim
+  | theta f edges => exact Erdos64MixedPieces.dyad_paths f edges _ _ (numbering.injective.ne ne) n cost
+
+theorem Tile.central_paths (T : Tile G) (p : ¬T.isPent) {i j : Fin 5}
+    (reg : Regular (numbering i) (numbering j)) {n : ℕ} (cost : Turn.central.cost n) : T.Path i j n := by
+  cases T with
+  | pent c iso => exact (p trivial).elim
+  | theta f edges => exact regular_dyad_paths f edges _ _ reg n cost
+
+theorem Tile.four_or_five (T : Tile G) {i j : Fin 5} (ne : i≠j) :
+    T.Path i j 4 ∨ T.Path i j 5 := by
+  by_cases p : T.isPent
+  · by_cases far : j-i=1 ∨ j-i=4
+    · right;apply T.pent_paths p ne;rw [pentKind,if_pos far];exact Or.inr rfl
+    · left;apply T.pent_paths p ne;rw [pentKind,if_neg far];exact Or.inr rfl
+  · rcases closing_four_five (shape (numbering i) (numbering j)) with h|h
+    · exact Or.inl (T.dyad_paths p ne h)
+    · exact Or.inr (T.dyad_paths p ne h)
+
+private theorem pent_exit [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (c : (cycleGraph 5).Copy G) (i : Fin 5) :
+    ∃ v,G.Adj (c i) v ∧ v∉Set.range c := by
+  obtain ⟨v,⟨cv,forward,back⟩,_⟩ := remaining_neighbor (cubic _) (c.injective.ne (distinct_neighbors i))
+    (pent_edges c i) (pent_prev c i)
+  refine ⟨v,cv,?_⟩
+  rintro ⟨j,rfl⟩
+  have ne : i≠j := fun eq => cv.ne (eq ▸ rfl)
+  have far : ¬(j-i=1 ∨ j-i=4) := by
+    rintro (h|h)
+    · apply forward;exact congrArg c ((sub_eq_iff_eq_add.mp h).trans (add_comm ..))
+    · apply back;apply congrArg c
+      have minus : (4 : Fin 5)= -1 := rfl
+      rw [minus] at h
+      rw [sub_eq_iff_eq_add.mp h];abel
+  have cost : (pentKind i j).cost 4 := by rw [pentKind,if_neg far];exact Or.inr rfl
+  exact no4 (close_path (pentagon_paths (show Fin 5 ↪ V from ⟨c,c.injective⟩) (pent_edges c) i j ne 4 cost)
+    cv.symm (by decide))
+
+noncomputable def Layout.dest (L : Layout Q G) (q : Q) (i : Fin 5) := (L.mate (q,i)).1
+
+theorem Layout.pent_cross [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) {q} (p : (L.tile q).isPent)
+    (i : Fin 5) : L.dest q i≠q := by
+  have ex : ∃ v,G.Adj (L.loc (q,i)) v ∧ v∉(L.tile q).carrier := by
+    change ∃ v,G.Adj ((L.tile q).point i) v ∧ v∉(L.tile q).carrier
+    cases h : L.tile q with
+    | pent c iso => exact pent_exit cubic no4 c i
+    | theta f edges => rw [h] at p;exact p.elim
+  obtain ⟨v,adj,out⟩ := ex
+  obtain ⟨w,h,_⟩ := L.wire_of_outside cubic adj out
+  change (L.mate (q,i)).1≠q
+  rw [L.mate_of_wire cubic h];exact h.1.symm
+
+private theorem dyad_spare [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (f : Node ↪ V) (edges : ∀ a b,Edge a b → G.Adj (f a) (f b))
+    (p : Port) : (∃ v,G.Adj (f (port p)) v ∧ v∉Set.range f) ∨
+      ∃ w b, p=some (w,b) ∧ G.Adj (f (side w b)) (f (side (!w) b)) := by
+  obtain ⟨v,⟨adj,na,nb⟩,_⟩ := remaining_neighbor (cubic _) (f.injective.ne (internal_ne p))
+    (edges _ _ ((inner p _).mpr (.inl rfl))) (edges _ _ ((inner p _).mpr (.inr rfl)))
+  by_cases outside : v∉Set.range f
+  · exact .inl ⟨v,adj,outside⟩
+  push Not at outside
+  obtain ⟨a,rfl⟩ := outside
+  have extra : ¬Edge (port p) a := by
+    rw [inner];rintro (rfl|rfl)
+    exacts [na rfl,nb rfl]
+  have represented : ∃ r : Port,a=port r := by
+    cases a with
+    | mid => exact ⟨none,rfl⟩
+    | side w b => exact ⟨some (w,b),rfl⟩
+    | pole b =>
+      rcases pole_neighbors cubic f edges adj.symm with h|h|h
+      all_goals rw [f.injective h] at extra;exact (extra (by trivial)).elim
+  obtain ⟨r,rfl⟩ := represented
+  have ne : p≠r := fun e => adj.ne (e ▸ rfl)
+  have avoid {n : ℕ} (size : n=4) (path : InPiece G (Set.range f) (f (port p)) (f (port r)) n) :
+      False := by subst n;exact no4 (close_path path adj.symm (by decide))
+  have apart : ¬Regular p r := fun reg => avoid rfl
+    (regular_dyad_paths f edges p r reg 4 (Or.inr (Or.inl rfl)))
+  obtain ⟨⟨w,i⟩,rfl⟩ : ∃ z,p=some z := Option.ne_none_iff_exists'.mp (by
+    rintro rfl;exact apart (.inl ⟨rfl,ne.symm⟩))
+  obtain ⟨⟨z,j⟩,rfl⟩ : ∃ k,r=some k := Option.ne_none_iff_exists'.mp (by
+    rintro rfl;exact apart (.inr ⟨rfl,ne⟩))
+  have wing : w≠z := by
+    rintro rfl
+    have diff : i≠j := by rintro rfl;exact ne rfl
+    exact extra ⟨rfl,diff⟩
+  have align : i=j := by
+    by_contra ij
+    exact avoid rfl (Erdos64MixedPieces.dyad_paths f edges _ _ ne 4
+      (by simp [shape,wing,ij,ClosingDyad.cost]))
+  have opp : z=(!w) := by cases z <;> cases w <;> simp_all
+  subst z;subst j
+  exact .inr ⟨w,i,rfl,adj⟩
+
+private theorem dyad_exits [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (f : Node ↪ V) (edges : ∀ a b,Edge a b → G.Adj (f a) (f b)) :
+    (∃ v,G.Adj (f mid) v ∧ v∉Set.range f) ∧
+    ∃ p : Port,p≠none ∧ ∃ v,G.Adj (f (port p)) v ∧ v∉Set.range f := by
+  constructor
+  · rcases dyad_spare cubic no4 f edges none with h|⟨_,_,eq,_⟩
+    · exact h
+    · cases eq
+  · by_contra missing
+    have chord (b : Bool) : G.Adj (f (side false b)) (f (side true b)) := by
+      rcases dyad_spare cubic no4 f edges (some (false,b)) with h|⟨w,j,eq,adj⟩
+      · exact (missing ⟨_,by simp,h⟩).elim
+      · obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj eq)
+        exact adj
+    have limb (w : Bool) : G.Adj (f (side w false)) (f (side w true)) :=
+      edges _ _ (show Edge _ _ from ⟨rfl,by decide⟩)
+    exact no4 (Erdos64HexagonFactor.cycle_of_ring G
+      [f (side false false),f (side false true),f (side true true),f (side true false)]
+      (by simp) (by simp) (by simp [limb false,chord true,(limb true).symm])
+      (by simpa using (chord false).symm))
+
+theorem Layout.dyad_turn [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) {q} (kind : ¬(L.tile q).isPent)
+    (i : Fin 5) : ∃ j,Regular (numbering i) (numbering j) ∧ L.dest q j≠q := by
+  have choose : ∃ j,Regular (numbering i) (numbering j) ∧
+      ∃ v,G.Adj (L.loc (q,j)) v ∧ v∉(L.tile q).carrier := by
+    change ∃ j,Regular (numbering i) (numbering j) ∧
+      ∃ v,G.Adj ((L.tile q).point j) v ∧ v∉(L.tile q).carrier
+    cases h : L.tile q with
+    | pent c iso => rw [h] at kind;exact (kind trivial).elim
+    | theta f edges =>
+      obtain ⟨central,p,hp,free⟩ := dyad_exits cubic no4 f edges
+      by_cases mid : numbering i=none
+      · exact ⟨numbering.symm p,Or.inl ⟨mid,by simpa using hp⟩,
+          by change ∃ v,G.Adj (f (port (numbering (numbering.symm p)))) v ∧ v∉Set.range f;simpa using free⟩
+      · exact ⟨0,Or.inr ⟨rfl,mid⟩,central⟩
+  obtain ⟨j,reg,v,hv,out⟩ := choose
+  obtain ⟨w,wire,_⟩ := L.wire_of_outside cubic hv out
+  refine ⟨j,reg,?_⟩
+  change (L.mate (q,j)).1≠q
+  rw [L.mate_of_wire cubic wire];exact wire.1.symm
+
+end Erdos64MixedNetwork
+
+/- The simple graph of isolated pentagons in a mixed cubic layout. -/
+namespace Erdos64MixedNetwork
+open SimpleGraph Function Finset Erdos64MixedRings Erdos64MixedSpectrum Erdos64MixedPieces
+open Erdos64MixedLocal Erdos64MixedPartition
+
+variable {Q V : Type*} {G : SimpleGraph V}
+
+def Layout.Joins (L : Layout Q G) (q r : Q) := ∃ i j : Fin 5,L.Wired (q,i) (r,j)
+
+theorem Layout.joins_symm (L : Layout Q G) {q r} (h : L.Joins q r) : L.Joins r q := by
+  obtain ⟨i,j,h⟩ := h
+  exact ⟨j,i,L.wired_symm h⟩
+
+theorem Layout.joins_ne (L : Layout Q G) {q r} (h : L.Joins q r) : q≠r := by
+  obtain ⟨i,j,h⟩ := h
+  exact h.1
+
+def Layout.J (L : Layout Q G) : SimpleGraph {q // (L.tile q).isPent} where
+  Adj q r := L.Joins q.val r.val
+  symm := ⟨fun _ _ h => L.joins_symm h⟩
+  loopless := ⟨fun _ h => L.joins_ne h rfl⟩
+
+/-- Orient each piece from its incoming port to its outgoing port. -/
+def Layout.ring (L : Layout Q G) {n : ℕ} [NeZero n] (q : Fin n ↪ Q)
+    (en ex' : Fin n → Fin 5) (w : ∀ i,L.Wired (q i,ex' i) (q (i+1),en (i+1))) : Ring G n where
+  piece i := (L.tile (q i)).carrier
+  entry i := (L.tile (q i)).point (en i)
+  exit i := (L.tile (q i)).point (ex' i)
+  apart i j h := L.apart (q i) (q j) (q.injective.ne h)
+  link i := (w i).2
+
+/-- Two distinct external links close any pair of compatible internal paths. -/
+theorem Layout.two_lift (L : Layout Q G) {q r : Q} {i j k l : Fin 5}
+    (w : L.Wired (q,i) (r,j)) (w' : L.Wired (q,k) (r,l)) {a b : ℕ}
+    (p : (L.tile q).Path i k a) (p' : (L.tile r).Path l j b) (large : 3≤a+b) :
+    cycleGraph (a+b) ⊑ G := by
+  let f : Fin 2 ↪ Q := ⟨![q,r],by
+    intro x y h
+    fin_cases x <;> fin_cases y
+    · rfl
+    · exact (w.1 h).elim
+    · exact (w.1 h.symm).elim
+    · rfl⟩
+  let e : Fin 2 → Fin 5 := ![i,l]
+  let o : Fin 2 → Fin 5 := ![k,j]
+  have hw (s : Fin 2) : L.Wired (f s,o s) (f (s+1),e (s+1)) := by
+    fin_cases s
+    exacts [w',L.wired_symm w]
+  apply (L.ring f e o hw).lift ![a,b] _ (by simp [Fin.sum_univ_two]) large
+  intro s;fin_cases s
+  exacts [p,p']
+
+private theorem kinds (i j : Fin 5) : pentKind i j=.adjacent ∨ pentKind i j=.distant := by
+  unfold pentKind;split <;> simp
+
+theorem Layout.other_ports [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) {q r : Q} {i j k l : Fin 5}
+    (w : L.Wired (q,i) (r,j)) (w' : L.Wired (q,k) (r,l)) (ne : i≠k) : l≠j := by
+  rintro rfl
+  exact ne (congrArg Prod.snd (L.wired_unique cubic (L.wired_symm w) (L.wired_symm w')))
+
+theorem Layout.pent_simple [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    {q r : Q} (pq : (L.tile q).isPent) (pr : (L.tile r).isPent) {i j k l : Fin 5}
+    (w : L.Wired (q,i) (r,j)) (w' : L.Wired (q,k) (r,l)) : i=k := by
+  by_contra ne
+  obtain ⟨a,b,ha,hb,h|h⟩ := two_pentagons (kinds i k) (kinds l j)
+  all_goals
+    have orig := L.two_lift w w' ((L.tile q).pent_paths pq ne ha)
+      ((L.tile r).pent_paths pr (L.other_ports cubic w w' ne) hb) (by omega)
+    rw [h] at orig
+  exacts [no4 orig,no8 orig]
+
+theorem Layout.no_triple [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no8 : ¬cycleGraph 8 ⊑ G)
+    {q r : Q} (pq : (L.tile q).isPent) {i j k i' j' k' : Fin 5}
+    (wi : L.Wired (q,i) (r,i')) (wj : L.Wired (q,j) (r,j')) (wk : L.Wired (q,k) (r,k'))
+    (ij : i≠j) (ik : i≠k) (jk : j≠k) : False := by
+  have avoid {u v u' v' : Fin 5} (ne : u≠v) (a : L.Wired (q,u) (r,u'))
+      (b : L.Wired (q,v) (r,v')) (far : pentKind u v=.distant) : False := by
+    obtain ⟨s,t,hs,ht,sum⟩ := distant_makes_eight
+      ((L.tile r).four_or_five (L.other_ports cubic a b ne))
+    rw [←far] at hs
+    have orig := L.two_lift a b ((L.tile q).pent_paths pq ne hs) ht (by omega)
+    exact no8 (sum ▸ orig)
+  rcases nonadjacent_pair i j k ij ik jk with h|h|h
+  exacts [avoid ij wi wj h,avoid ik wi wk h,avoid jk wj wk h]
+
+/-- Choose the incident pair of physical wires along a circuit in the quotient. -/
+theorem Layout.assign_ports [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) {n : ℕ} [NeZero n] (q : Fin n ↪ Q)
+    (distinct : ∀ i : Fin n,i-1≠i+1) (edges : ∀ i,L.Joins (q i) (q (i+1))) :
+    ∃ en ex' : Fin n → Fin 5,(∀ i,en i≠ex' i) ∧
+      ∀ i,L.Wired (q i,ex' i) (q (i+1),en (i+1)) := by
+  choose x y w using edges
+  refine ⟨fun i => y (i-1),x,?_,fun i => by simpa using w i⟩
+  intro i eq
+  have prev : L.Wired (q i,y (i-1)) (q (i-1),x (i-1)) := by simpa using L.wired_symm (w (i-1))
+  change y (i-1)=x i at eq
+  rw [eq] at prev
+  exact distinct i (q.injective (congrArg Prod.fst (L.wired_unique cubic prev (w i))))
+
+/-- Every four-cycle of pentagons lifts to an octagon or a sixteen-cycle. -/
+theorem Layout.lift_square [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (q : Fin 4 ↪ Q)
+    (pent : ∀ i,(L.tile (q i)).isPent) (edges : ∀ i,L.Joins (q i) (q (i+1))) :
+    cycleGraph 8 ⊑ G ∨ cycleGraph 16 ⊑ G := by
+  classical
+  obtain ⟨a,b,ab,w⟩ := L.assign_ports cubic q (by intro i;fin_cases i <;> decide) edges
+  let turn (i : Fin 4) := pentKind (a i) (b i)
+  have cover : (univ.filter (fun i => turn i=.adjacent)) ∪
+      (univ.filter (fun i => turn i=.distant))=univ := by
+    ext i;simp [turn,kinds]
+  have dis : Disjoint (univ.filter (fun i => turn i=.adjacent))
+      (univ.filter (fun i => turn i=.distant)) := Finset.disjoint_left.mpr (by simp +contextual)
+  have size : count turn .adjacent+count turn .distant=4 := by
+    unfold count;rw [←card_union_of_disjoint dis,cover];simp
+  have zero : count turn .central=0 := by
+    simp only [count,card_eq_zero,filter_eq_empty_iff]
+    intro i _;rcases kinds (a i) (b i) with h|h <;> simp [turn,h]
+  have lift {n : ℕ} (hn : 3≤n) (h : Attain (count turn .adjacent) (count turn .distant) 0 n) :
+      cycleGraph n ⊑ G := by
+    rw [←zero] at h
+    obtain ⟨f,hf,sum⟩ := weights turn h
+    exact (L.ring q a b w).lift f (fun i => (L.tile (q i)).pent_paths (pent i) (ab i) (hf i)) sum hn
+  rcases four_pentagons size with h|h
+  exacts [.inl (lift (by decide) h),.inr (lift (by decide) h)]
+
+theorem Layout.square [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G)
+    {a b s t : Q} (pa : (L.tile a).isPent) (pb : (L.tile b).isPent)
+    (ps : (L.tile s).isPent) (pt : (L.tile t).isPent) (ab : a≠b)
+    (as' : L.Joins a s) (bs : L.Joins b s) (at' : L.Joins a t) (bt : L.Joins b t) : s=t := by
+  by_contra st
+  let l := [a,s,b,t]
+  have nd : l.Nodup := by
+    simp [l,ab,st,L.joins_ne as',(L.joins_ne bs).symm,L.joins_ne at',L.joins_ne bt]
+  let f : Fin 4 ↪ Q := ⟨l.get,nd.injective_get⟩
+  have pent (i : Fin 4) : (L.tile (f i)).isPent := by
+    fin_cases i
+    exacts [pa,ps,pb,pt]
+  have links (i : Fin 4) : L.Joins (f i) (f (i+1)) := by
+    fin_cases i
+    exacts [as',L.joins_symm bs,bt,L.joins_symm at']
+  exact (L.lift_square cubic f pent links).elim no8 no16
+
+theorem Layout.J_square [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G)
+    {a b s t} (ab : a≠b) (h₁ : L.J.Adj a s) (h₂ : L.J.Adj b s)
+    (h₃ : L.J.Adj a t) (h₄ : L.J.Adj b t) : s=t :=
+  Subtype.ext (L.square cubic no8 no16 a.property b.property s.property t.property
+    (fun e => ab (Subtype.ext e)) h₁ h₂ h₃ h₄)
+
+theorem Tile.represents (T : Tile G) (p : T.isPent) :
+    ∃ c : (cycleGraph 5).Copy G,Set.range c=T.carrier ∧ Isolated c := by
+  cases T with
+  | pent c iso => exact ⟨c,rfl,iso⟩
+  | theta f h => exact p.elim
+
+theorem Layout.labels (L : Layout Q G) :
+    ∃ c : {q // (L.tile q).isPent} → (cycleGraph 5).Copy G,
+      Injective (fun i => Set.range (c i)) ∧ ∀ i,Isolated (c i) := by
+  choose c spec iso using fun q : {q // (L.tile q).isPent} => (L.tile q.val).represents q.property
+  refine ⟨c,?_,iso⟩
+  intro q r eq
+  apply Subtype.ext
+  by_contra ne
+  change Set.range (c q)=Set.range (c r) at eq
+  rw [spec,spec] at eq
+  exact Set.disjoint_left.mp (L.apart _ _ ne) ((L.tile q.val).mem 0) (eq ▸ (L.tile q.val).mem 0)
+
+end Erdos64MixedNetwork
+
+/- Choose the exits used in the first-return argument. -/
+namespace Erdos64MixedNetwork
+open SimpleGraph Function Finset Erdos64MixedRings Erdos64MixedPieces Erdos64DyadFactor
+
+variable {Q V : Type*} {G : SimpleGraph V}
+
+def pentTurn (far : Bool) : Turn := if far then .distant else .adjacent
+
+private theorem choices (i : Fin 5) (far : Bool) :
+    ∃ j k : Fin 5,i≠j ∧ i≠k ∧ j≠k ∧ pentKind i j=pentTurn far ∧ pentKind i k=pentTurn far := by
+  cases far
+  · exact ⟨i+1,i+4,by simp,by simp,fun h => (by decide : (1 : Fin 5)≠4) (add_left_cancel h),
+      by simp [pentKind,pentTurn],by simp [pentKind,pentTurn]⟩
+  · exact ⟨i+2,i+3,by simp,by simp,fun h => (by decide : (2 : Fin 5)≠3) (add_left_cancel h),
+      by simp [pentKind,pentTurn],by simp [pentKind,pentTurn]⟩
+
+theorem Layout.dest_wire (L : Layout Q G) {q i} (h : L.dest q i≠q) :
+    L.Wired (q,i) (L.dest q i,(L.mate (q,i)).2) := L.wire_of_cross h.symm
+
+theorem Layout.joins_dest (L : Layout Q G) {q i} (h : L.dest q i≠q) : L.Joins q (L.dest q i) :=
+  ⟨_,_,L.dest_wire h⟩
+
+section
+variable [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+
+include cubic no4 no8
+
+theorem Layout.same_pent_dest {q : Q} (pq : (L.tile q).isPent) {i j : Fin 5}
+    (p : (L.tile (L.dest q i)).isPent) (h : L.dest q i=L.dest q j) : i=j := by
+  have wi := L.dest_wire (L.pent_cross cubic no4 pq i)
+  have wj := L.dest_wire (L.pent_cross cubic no4 pq j)
+  rw [←h] at wj
+  exact L.pent_simple cubic no4 no8 pq p wi wj
+
+/-- Choose the requested pentagon turn while avoiding an incoming piece with
+two links, or a forbidden set containing at most one accessible pentagon. -/
+theorem Layout.pent_select {q : Q} (pq : (L.tile q).isPent) (i : Fin 5)
+    (far : Bool) (ban : Q → Prop)
+    (small : ∀ x y,ban x → ban y → L.Joins q x → L.Joins q y → x=y)
+    (type : ∀ x,ban x → (L.tile x).isPent ∨ L.dest q i=x) :
+    ∃ j,i≠j ∧ pentKind i j=pentTurn far ∧ ¬ban (L.dest q j) := by
+  obtain ⟨j,k,ij,ik,jk,hj,hk⟩ := choices i far
+  by_cases bj : ban (L.dest q j)
+  · refine ⟨k,ik,hk,?_⟩
+    intro bk
+    have wi := L.dest_wire (L.pent_cross cubic no4 pq i)
+    have wj := L.dest_wire (L.pent_cross cubic no4 pq j)
+    have wk := L.dest_wire (L.pent_cross cubic no4 pq k)
+    have eq := small _ _ bj bk (L.joins_dest wj.1.symm) (L.joins_dest wk.1.symm)
+    rcases type _ bj with pent|same
+    · exact jk (L.same_pent_dest cubic no4 no8 pq pent eq)
+    · rw [←eq] at wk
+      rw [same] at wi
+      exact L.no_triple cubic no8 pq wi wj wk ij ik jk
+  · exact ⟨j,ij,hj,bj⟩
+
+end
+end Erdos64MixedNetwork
+
+namespace Erdos64MixedNetwork
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedRings Erdos64MixedSpectrum Erdos64MixedPieces
+
+private theorem first_collision {Q : Type*} [Finite Q] (r : ℕ → Q) :
+    ∃ s t : ℕ, s < t ∧ r s=r t ∧ Set.InjOn r (Set.Iio t) := by
+  classical
+  have rep : ∃ t, ∃ s < t, r s=r t := by
+    have h : ¬ Function.Injective r := not_injective_infinite_finite r
+    simp only [Function.Injective,not_forall] at h
+    obtain ⟨i,j,h⟩ := h
+    have eq : r i=r j := by tauto
+    have ne : i≠j := by tauto
+    rcases lt_or_gt_of_ne ne with l|l
+    · exact ⟨j,i,l,eq⟩
+    · exact ⟨i,j,l,eq.symm⟩
+  obtain ⟨s,hs,eq⟩ := Nat.find_spec rep
+  let t := Nat.find rep
+  refine ⟨s,t,hs,eq,?_⟩
+  intro i hi j hj e
+  change i < t at hi
+  change j < t at hj
+  by_contra neq
+  rcases lt_or_gt_of_ne neq with l|l
+  · exact Nat.find_min rep hj ⟨i,l,e⟩
+  · exact Nat.find_min rep hi ⟨j,l,e.symm⟩
+
+/-- Close the first return at its actual entry port. All other ports are
+inherited from the original walk. A return starting after the initial
+edge avoids both endpoints of that edge. -/
+theorem first_ring {Q P : Type*} [Finite Q] (z : ℕ → Q × P) (out : ℕ → P)
+    (mate : Q × P → Q × P) (inv : Involutive mate)
+    (step : ∀ i, z (i+1)=mate ((z i).1,out i))
+    (cross : ∀ i, (z i).1≠(z (i+1)).1) (turn : ∀ i,0 < i → (z i).2≠out i) :
+    ∃ (s m : ℕ) (piece : Fin (m+1) ↪ Q) (enter leave : Fin (m+1) → P),
+      1 ≤ m ∧ (∀ i, piece i=(z (s+i.val)).1) ∧ (∀ i,leave i=out (s+i.val)) ∧
+      (∀ i : Fin m,enter i.succ=(z (s+i.succ.val)).2) ∧
+      (∀ i,enter i≠leave i) ∧ (∀ i,mate (piece i,leave i)=(piece (i+1),enter (i+1))) ∧
+      (s ≤ 1 ∨ ∀ i,piece i≠(z 0).1 ∧ piece i≠(z 1).1) ∧
+      Set.InjOn (fun j => (z j).1) (Set.Iio (s+m+1)) ∧ (z (s+m+1)).1=(z s).1 := by
+  let r (i : ℕ) := (z i).1
+  let en (i : ℕ) := (z i).2
+  obtain ⟨s,t,lt,close,distinct⟩ := first_collision r
+  have far : s+2 ≤ t := by
+    by_contra! h
+    have next : t=s+1 := by omega
+    exact cross s (by simpa only [next] using close)
+  have ends : en t≠out s := by
+    intro same
+    have back : z t=(r s,out s) := Prod.ext close.symm same
+    let k := t-1
+    have kt : k+1=t := by dsimp [k];omega
+    have eq : z (s+1)=(r k,out k) := by
+      change z (s+1)=((z k).1,out k)
+      rw [step,←back,←kt,step,inv]
+    have projects := congrArg (fun v : Q × P => v.1) eq
+    have idx : s+1=k := distinct (show s+1 < t by omega) (show k < t by dsimp [k];omega) projects
+    have ports := congrArg Prod.snd eq
+    exact turn k (by omega) (idx ▸ ports)
+  let m := t-s-1
+  have stop : s+m+1=t := by dsimp [m];omega
+  let idx (i : Fin (m+1)) := s+i.val
+  have inside (i : Fin (m+1)) : idx i < t := by dsimp [idx];have := i.isLt;omega
+  let label : Fin (m+1) ↪ Q := ⟨fun i => r (idx i),fun i j eq =>
+    Fin.ext (Nat.add_left_cancel (distinct (inside i) (inside j) eq))⟩
+  let entry (i : Fin (m+1)) := if i=0 then en t else en (idx i)
+  refine ⟨s,m,label,entry,fun i => out (idx i),by dsimp [m];omega,fun _ => rfl,fun _ => rfl,?_,?_,?_,?_,by rwa [stop],by rw [stop];exact close.symm⟩
+  · intro i;simp [entry,idx,en]
+  · intro i
+    by_cases zero : i=0
+    · subst i;simpa [entry,idx] using ends
+    · have pos : 0 < idx i := by
+        have := Fin.pos_iff_ne_zero.mpr zero
+        dsimp [idx];omega
+      simpa [entry,zero,en] using turn (idx i) pos
+  · intro i
+    change mate (r (idx i),out (idx i))=(r (idx (i+1)),entry (i+1))
+    rw [show mate (r (idx i),out (idx i))=z (idx i+1) from (step _).symm]
+    by_cases last : i.val=m
+    · have wrap : i+1=0 := by apply Fin.ext;simp [Fin.val_add,last,Nat.add_mod_mod]
+      have endEq : idx i+1=t := by simpa [idx,last] using stop
+      apply Prod.ext
+      · simpa [wrap,idx,endEq,r] using close.symm
+      · simp [wrap,entry,endEq,en]
+    · have next : (i+1 : Fin (m+1)).val=i.val+1 := by
+        have l : i.val+1 < m+1 := by have := i.isLt;omega
+        simp [Fin.val_add,Nat.add_mod_mod,Nat.mod_eq_of_lt l]
+      have nz : i+1≠0 := by intro h;rw [h] at next;simp at next
+      have inc : idx (i+1)=idx i+1 := by simp [idx,next,Nat.add_assoc]
+      simp [entry,nz,inc,r,en]
+  · by_cases small : s ≤ 1
+    · exact .inl small
+    · refine .inr (fun i => ⟨fun e => ?_,fun e => ?_⟩)
+      · have h := distinct (inside i) (show 0 < t by omega) e
+        dsimp [idx] at h;omega
+      · have h := distinct (inside i) (show 1 < t by omega) e
+        dsimp [idx] at h;omega
+
+variable {Q V : Type*} {G : SimpleGraph V}
+
+section
+variable [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+include cubic no4
+
+theorem Layout.start_port (q : Q) : ∃ i,L.dest q i≠q := by
+  by_cases p : (L.tile q).isPent
+  · exact ⟨0,L.pent_cross cubic no4 p 0⟩
+  · obtain ⟨j,_,hj⟩ := L.dyad_turn cubic no4 p 0
+    exact ⟨j,hj⟩
+
+end
+end Erdos64MixedNetwork
+
+/- Counting consecutive pentagons along a first-return segment. -/
+namespace Erdos64MixedCount
+open Erdos64MixedRings Finset
+
+def tally (p : ℕ → Bool) (s : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | n+1 => (if p s then 1 else 0)+tally p (s+1) n
+
+theorem tally_le (p : ℕ → Bool) (s n : ℕ) : tally p s n≤n := by
+  induction n generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    have h := ih (s+1)
+    unfold tally;split <;> omega
+
+theorem tally_last (p : ℕ → Bool) (s n : ℕ) :
+    tally p s (n+1)=tally p s n + (if p (s+n) then 1 else 0) := by
+  induction n generalizing s with
+  | zero => simp [tally]
+  | succ n ih =>
+    change _+tally p (s+1) (n+1)=_+tally p (s+1) n+_
+    rw [ih]
+    simp [Nat.add_left_comm,Nat.add_comm]
+
+/-- Each occurrence of a nonpentagon separates two runs of at most two pentagons. -/
+theorem bounded_runs (p : ℕ → Bool) (s n : ℕ)
+    (runs : ∀ u,s≤u → u+2<s+n → p u=true → p (u+1)=true → p (u+2)=false) :
+    tally p s n≤2*(n-tally p s n+1) := by
+  induction n using Nat.strong_induction_on generalizing s with
+  | h n ih =>
+    have le := tally_le p s n
+    by_cases small : n≤2
+    · omega
+    obtain ⟨k,rfl⟩ : ∃ k,n=k+3 := ⟨n-3,by omega⟩
+    have tail (d m : ℕ) (de : 1≤d) (eq : d+m=k+3) :
+        tally p (s+d) m≤2*(m-tally p (s+d) m+1) :=
+      ih m (by omega) (s+d) (fun u hu he => runs u (by omega) (by omega))
+    cases a : p s with
+    | false =>
+      have h := tail 1 (k+2) (by decide) (by omega)
+      simpa only [tally,a,Bool.false_eq_true,↓reduceIte,zero_add] using
+        (show tally p (s+1) (k+2) ≤ 2*(k+3-tally p (s+1) (k+2)+1) by omega)
+    | true =>
+      cases b : p (s+1) with
+      | false =>
+        have h := tail 2 (k+1) (by decide) (by omega)
+        have bound := tally_le p (s+2) (k+1)
+        change (if p s then 1 else 0)+((if p (s+1) then 1 else 0)+tally p (s+2) (k+1))≤_
+        change _≤2*(k+3-((if p s then 1 else 0)+((if p (s+1) then 1 else 0)+tally p (s+2) (k+1)))+1)
+        simp only [a,b,↓reduceIte,Bool.false_eq_true,zero_add]
+        omega
+      | true =>
+        have c := runs s le_rfl (by omega) a b
+        have h := tail 3 k (by decide) (by omega)
+        have bound := tally_le p (s+3) k
+        change (if p s then 1 else 0)+((if p (s+1) then 1 else 0)+((if p (s+2) then 1 else 0)+tally p (s+3) k))≤_
+        change _≤2*(k+3-((if p s then 1 else 0)+((if p (s+1) then 1 else 0)+((if p (s+2) then 1 else 0)+tally p (s+3) k)))+1)
+        simp only [a,b,c,↓reduceIte,Bool.false_eq_true,zero_add]
+        omega
+
+theorem sum_bits (p : ℕ → Bool) (s n : ℕ) :
+    (∑ i : Fin n,if p (s+i.val) then 1 else 0)=tally p s n := by
+  induction n generalizing s with
+  | zero => simp [tally]
+  | succ n ih =>
+    rw [Fin.sum_univ_succ]
+    simpa [tally,Fin.val_succ,Nat.add_assoc,Nat.add_left_comm,Nat.add_comm] using
+      congrArg (fun x : ℕ => (if p s then 1 else 0)+x) (ih (s+1))
+
+theorem total {n : ℕ} (t : Fin n → Turn) :
+    count t .adjacent+count t .distant+count t .central=n := by
+  unfold count
+  simp only [card_filter,←sum_add_distrib]
+  have h (i : Fin n) : (if t i=.adjacent then 1 else 0)+(if t i=.distant then 1 else 0)+
+      (if t i=.central then 1 else 0)=1 := by cases e : t i <;> simp
+  simp [h]
+
+theorem pent_count {n : ℕ} (t : Fin n → Turn) (p : ℕ → Bool) (s : ℕ)
+    (spec : ∀ i,t i≠.central ↔ p (s+i.val)=true) :
+    count t .adjacent+count t .distant=tally p s n := by
+  unfold count;rw [←sum_bits];simp only [card_filter,←sum_add_distrib]
+  apply sum_congr rfl
+  intro i _
+  have h := spec i
+  cases eq : t i <;> simp_all
+
+end Erdos64MixedCount
+
+namespace Erdos64MixedNetwork
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedRings Erdos64MixedSpectrum
+open Erdos64MixedPieces Erdos64MixedCount
+variable {Q V : Type*} {G : SimpleGraph V}
+
+noncomputable def Tile.turn (T : Tile G) (i j : Fin 5) : Turn := by
+  classical
+  exact if T.isPent then pentKind i j else .central
+
+theorem Tile.turn_pent (T : Tile G) (i j : Fin 5) : T.turn i j≠.central ↔ T.isPent := by
+  classical
+  simp only [Tile.turn];split
+  · unfold pentKind;split <;> simp_all
+  · simp_all
+
+theorem Tile.turn_path (T : Tile G) {i j : Fin 5} (ij : i≠j)
+    (reg : ¬T.isPent → Regular (numbering i) (numbering j)) {k : ℕ}
+    (h : (T.turn i j).cost k) : T.Path i j k := by
+  classical
+  unfold Tile.turn at h
+  split at h
+  · next p => exact T.pent_paths p ij h
+  · next p => exact T.central_paths p (reg p) h
+
+theorem count_cons {m : ℕ} (v : Turn) (t : Fin m → Turn) (k : Turn) :
+    count (Fin.cons v t) k=(if v=k then 1 else 0)+count t k := by
+  simp only [count,card_filter,Fin.sum_univ_succ,Fin.cons_zero,Fin.cons_succ]
+
+private theorem power_large {k : ℕ} (hk : 2 ≤ k) : 3 ≤ 2^k :=
+  le_trans (by decide : 3 ≤ 2^2) (Nat.pow_le_pow_right (by decide) hk)
+
+theorem Layout.ring_wires (L : Layout Q G) {m : ℕ} (hm : 1 ≤ m) (q : Fin (m+1) ↪ Q)
+    (a b : Fin (m+1) → Fin 5) (w : ∀ i,L.mate (q i,b i)=(q (i+1),a (i+1))) :
+    ∀ i,L.Wired (q i,b i) (q (i+1),a (i+1)) := by
+  intro i
+  rw [←w]
+  apply L.wire_of_cross
+  rw [w]
+  apply q.injective.ne
+  intro h
+  have z := add_left_cancel (show i+0=i+1 by simpa using h)
+  have one : (1 : Fin (m+1)).val=1 := by
+    simp [Nat.mod_eq_of_lt (show 1 < m+1 by omega)]
+  have vals := congrArg Fin.val z
+  rw [one] at vals
+  exact Nat.zero_ne_one vals
+
+end Erdos64MixedNetwork
+
+/- The distant turn is scheduled on the third pentagon of each run, then every fourth. -/
+namespace Erdos64ResetSpectrum
+open Erdos64MixedSpectrum
+
+private theorem dyadic_between (l u : ℕ) (hl : 4 ≤ l) (wide : 2*(l-1) ≤ u) :
+    ∃ k : ℕ,2 ≤ k ∧ l ≤ 2^k ∧ 2^k ≤ u := by
+  let k := (l-1).log2
+  have nz : l-1 ≠ 0 := by omega
+  have lower : 2^k ≤ l-1 := (Nat.le_log2 nz).mp le_rfl
+  have upper : l-1 < 2^(k+1) := (Nat.log2_lt nz).mp (Nat.lt_succ_self _)
+  have one : 1 ≤ k := (Nat.le_log2 nz).mpr (by norm_num; omega)
+  exact ⟨k+1,by omega,by omega,by rw [pow_succ]; omega⟩
+
+theorem close_pent {a b d : ℕ} (pent : 1 ≤ a+b) (length : 2 ≤ a+b+d)
+    (lower : a+b ≤ 4*b+4+2*d) (upper : 4*b ≤ a+b+d+6) (spacing : 3*b ≤ a+b+4)
+    (pure : d=0 → a+b≠3 ∧ a+b≠5)
+    (triangle : ¬(a=0 ∧ b=2 ∧ d=1)) (five : ¬(a=4 ∧ b=0 ∧ d=1)) :
+    ∃ k : ℕ,2 ≤ k ∧ Attain a b d (2^k) := by
+  by_cases wide : 2*(lo a b d-1) ≤ hi a b d ∧ 2 ≤ b+d
+  · obtain ⟨k,hk,l,u⟩ := dyadic_between _ _ (by dsimp [lo];omega) wide.1
+    exact ⟨k,hk,realize ⟨l,u,.inl wide.2⟩⟩
+  have near : Fits a b d 4 ∨ Fits a b d 8 ∨ Fits a b d 16 ∨ Fits a b d 32 ∨ Fits a b d 64 := by
+    dsimp [Fits,lo,hi] at *
+    by_cases dense : 2 ≤ b+d
+    · simp only [dense,true_or,and_true] at *
+      omega
+    · have sb : b=0 ∨ b=1 := by omega
+      have sd : d=0 ∨ d=1 := by omega
+      rcases sb with rfl|rfl <;> rcases sd with rfl|rfl <;> simp_all <;> omega
+  rcases near with h|h|h|h|h
+  exacts [⟨2,by decide,realize h⟩,⟨3,by decide,realize h⟩,⟨4,by decide,realize h⟩,
+    ⟨5,by decide,realize h⟩,⟨6,by decide,realize h⟩]
+
+theorem close_dyad {a b d : ℕ} (C : ClosingDyad)
+    (length : 1 ≤ a+b+d) (doubleLink : a+b+d=1 → d=1)
+    (lower : a+b ≤ 4*b+2+2*d) (upper : 4*b ≤ a+b+d+1) :
+    ∃ k : ℕ,2 ≤ k ∧ ∃ c,C.cost c ∧ ∃ l,Attain a b d l ∧ l+c=2^k := by
+  by_cases dense : 2 ≤ b+d
+  · have width : lo a b d+4 ≤ hi a b d := by dsimp [lo,hi];omega
+    have twice : 2*(lo a b d+4-1) ≤ hi a b d+6 := by dsimp [lo,hi];omega
+    obtain ⟨k,hk,l,u⟩ := dyadic_between _ _ (by omega : 4 ≤ lo a b d+4) twice
+    have ends : ∃ s t,2 ≤ s ∧ s ≤ 4 ∧ C.cost s ∧ 6 ≤ t ∧ t ≤ 7 ∧ C.cost t := by
+      cases C
+      exacts [⟨3,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr (Or.inl rfl))⟩,
+        ⟨2,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩,
+        ⟨3,6,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩,
+        ⟨4,7,by decide,by decide,Or.inl rfl,by decide,by decide,Or.inr (Or.inr rfl)⟩]
+    obtain ⟨s,t,hs,hs',cs,ht,ht',ct⟩ := ends
+    by_cases left : 2^k ≤ hi a b d+s
+    · exact ⟨k,hk,s,cs,shift_realize ⟨by omega,by omega,by omega,.inl dense⟩⟩
+    · exact ⟨k,hk,t,ct,shift_realize ⟨by omega,by omega,by omega,.inl dense⟩⟩
+  · by_cases zero : b=0
+    · subst b
+      exact sparse_dyad_closing C (by omega) (by omega) (by omega)
+    · exact dyad_closing C length doubleLink (by omega) (by omega) (by omega)
+
+end Erdos64ResetSpectrum
+
+namespace Erdos64ResetWalk
+open SimpleGraph Function Erdos64DyadFactor Erdos64MixedPieces Erdos64MixedNetwork Erdos64MixedRings
+variable {Q V : Type*} {G : SimpleGraph V}
+
+/-- Possible forbidden pentagon destinations share a neighbor three steps back.
+Square-freeness then leaves at least one of the requested exits available. -/
+theorem select_exit [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G)
+    (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G)
+    (q : Q) (i : Fin 5) (u v : Q) (far : Bool) :
+    ∃ j,i≠j ∧ L.dest q j≠q ∧ (¬(L.tile q).isPent → Regular (numbering i) (numbering j)) ∧
+      ((L.tile q).isPent → pentKind i j=pentTurn far ∧ L.dest q j≠L.dest q i ∧
+      ((L.tile (L.dest q i)).isPent →
+        ((L.tile u).isPent → L.dest q j≠u) ∧
+        ((L.tile v).isPent → q≠v → L.Joins v u → (L.tile (L.dest q j)).isPent → ¬L.Joins v (L.dest q j)))) := by
+  classical
+  by_cases p : (L.tile q).isPent
+  · by_cases inc : (L.tile (L.dest q i)).isPent
+    · let use := (L.tile v).isPent ∧ q≠v ∧ L.Joins v u
+      let ban (x : Q) := (L.tile x).isPent ∧ (if use then L.Joins v x else x=u)
+      have small x y (bx : ban x) (by' : ban y) (ax : L.Joins q x) (ay : L.Joins q y) : x=y := by
+        by_cases use' : use
+        · have a : L.Joins v x := by simpa [use'] using bx.2
+          have b : L.Joins v y := by simpa [use'] using by'.2
+          exact L.square cubic no8 no16 p use'.1 bx.1 by'.1 use'.2.1 ax a ay b
+        · have a : x=u := by simpa [use'] using bx.2
+          have b : y=u := by simpa [use'] using by'.2
+          exact a.trans b.symm
+      obtain ⟨j,ij,kind,skip⟩ := L.pent_select cubic no4 no8 p i far ban small (fun _ b => Or.inl b.1)
+      refine ⟨j,ij,L.pent_cross cubic no4 p j,fun np => (np p).elim,fun _ => ⟨kind,?_,fun _ => ⟨?_,?_⟩⟩⟩
+      · exact fun e => ij (L.same_pent_dest cubic no4 no8 p inc e.symm)
+      · intro pu e
+        apply skip
+        rw [e]
+        exact ⟨pu,by split <;> rename_i h;exact h.2.2; rfl⟩
+      · intro pv qv vu px vx
+        exact skip ⟨px,by simp only [if_pos (show use from ⟨pv,qv,vu⟩),vx]⟩
+    · obtain ⟨j,ij,kind,skip⟩ := L.pent_select cubic no4 no8 p i far (·=L.dest q i)
+        (fun _ _ a b _ _ => a.trans b.symm) (fun _ a => Or.inr a.symm)
+      exact ⟨j,ij,L.pent_cross cubic no4 p j,fun np => (np p).elim,fun _ => ⟨kind,skip,fun h => (inc h).elim⟩⟩
+  · obtain ⟨j,h,out⟩ := L.dyad_turn cubic no4 p i
+    have ij : i≠j := by rintro rfl;rcases h with ⟨a,b⟩|⟨a,b⟩ <;> exact b a
+    exact ⟨j,ij,out,fun _ => h,fun hp => (p hp).elim⟩
+
+structure History (Q : Type*) where
+  cur : Q × Fin 5
+  phase : Fin 4
+  one : Q
+  two : Q
+  three : Q
+
+open Classical in
+theorem walk [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G)
+    (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G) (root : Q) :
+    ∃ (z : ℕ → Q × Fin 5) (out : ℕ → Fin 5) (c : ℕ → Fin 4), (z 0).1=root ∧
+      (∀ t,z (t+1)=L.mate ((z t).1,out t)) ∧ (∀ t,(z t).1≠(z (t+1)).1) ∧
+      (∀ t,0<t → (z t).2≠out t) ∧
+      (∀ t,¬(L.tile (z t).1).isPent → c (t+1)=1) ∧
+      (∀ t,0<t → (L.tile (z t).1).isPent → c (t+1)=c t+1) ∧
+      (∀ t,0<t → ¬(L.tile (z t).1).isPent → Regular (numbering (z t).2) (numbering (out t))) ∧
+      (∀ t,(L.tile (z (t+1)).1).isPent →
+        pentKind (z (t+1)).2 (out (t+1))=pentTurn (decide (c (t+1)=3)) ∧ (z (t+2)).1≠(z t).1) ∧
+      (∀ t,(L.tile (z (t+2)).1).isPent → (L.tile (z (t+1)).1).isPent → (L.tile (z t).1).isPent →
+        (z (t+3)).1≠(z t).1) ∧
+      (∀ t,(L.tile (z (t+3)).1).isPent → (L.tile (z (t+2)).1).isPent →
+        (L.tile (z t).1).isPent → (z (t+3)).1≠(z t).1 → L.Joins (z t).1 (z (t+1)).1 →
+        (L.tile (z (t+4)).1).isPent → ¬L.Joins (z t).1 (z (t+4)).1) := by
+  classical
+  choose sel diff cross dyad pent using select_exit L cubic no4 no8 no16
+  obtain ⟨seed,external⟩ := L.start_port cubic no4 root
+  let port (a : History Q) := sel a.cur.1 a.cur.2 a.two a.three (decide (a.phase=3))
+  let next (t : ℕ) (a : History Q) : History Q :=
+    ⟨L.mate (a.cur.1,if t=0 then seed else port a),
+      if t=0 ∨ ¬(L.tile a.cur.1).isPent then 1 else a.phase+1,a.cur.1,a.one,a.two⟩
+  let hist : ℕ → History Q := Nat.rec ⟨(root,seed),1,root,root,root⟩ next
+  let z (t : ℕ) := (hist t).cur
+  let c (t : ℕ) := (hist t).phase
+  let o (t : ℕ) := if t=0 then seed else port (hist t)
+  have step (t : ℕ) : z (t+1)=L.mate ((z t).1,o t) := rfl
+  have prev (t : ℕ) : L.dest (z (t+1)).1 (z (t+1)).2=(z t).1 := by
+    unfold Layout.dest;rw [Prod.mk.eta,step,L.mate_involutive cubic]
+  have ahead (t : ℕ) : L.dest (z (t+1)).1 (port (hist (t+1)))=(z (t+2)).1 :=
+    congrArg Prod.fst (step (t+1)).symm
+  have localRule (t : ℕ) (p : (L.tile (z (t+1)).1).isPent) :
+      pentKind (z (t+1)).2 (o (t+1))=pentTurn (decide (c (t+1)=3)) ∧ (z (t+2)).1≠(z t).1 ∧
+      ((L.tile (z t).1).isPent →
+        ((L.tile (hist (t+1)).two).isPent → (z (t+2)).1≠(hist (t+1)).two) ∧
+        ((L.tile (hist (t+1)).three).isPent → (z (t+1)).1≠(hist (t+1)).three →
+          L.Joins (hist (t+1)).three (hist (t+1)).two → (L.tile (z (t+2)).1).isPent →
+          ¬L.Joins (hist (t+1)).three (z (t+2)).1)) := by
+    have h := pent (z (t+1)).1 (z (t+1)).2 (hist (t+1)).two (hist (t+1)).three (decide (c (t+1)=3)) p
+    change _ ∧ L.dest (z (t+1)).1 (port (hist (t+1)))≠L.dest (z (t+1)).1 (z (t+1)).2 ∧ _ at h
+    rw [ahead,prev] at h
+    exact h
+  refine ⟨z,o,c,rfl,step,?_,?_,?_,?_,?_,?_,?_,?_⟩
+  · rintro (_|t)
+    · exact external.symm
+    · exact (cross _ _ _ _ _).symm
+  · rintro (_|t) h
+    · omega
+    · exact diff _ _ _ _ _
+  · intro t np
+    change (if t=0 ∨ ¬(L.tile (z t).1).isPent then 1 else c t+1)=1
+    simp [np]
+  · intro t ht p
+    change (if t=0 ∨ ¬(L.tile (z t).1).isPent then 1 else c t+1)=c t+1
+    simp [p,show t≠0 by omega]
+  · rintro (_|t) h
+    · omega
+    · exact dyad _ _ _ _ _
+  · exact fun t p => ⟨(localRule t p).1,(localRule t p).2.1⟩
+  · exact fun t a b => ((localRule (t+1) a).2.2 b).1
+  · exact fun t a b => ((localRule (t+2) a).2.2 b).2
+
+end Erdos64ResetWalk
+
+namespace Erdos64ResetWalk
+open Erdos64MixedCount
+
+def marked (p : ℕ → Bool) (c : ℕ → Fin 4) (t : ℕ) := p t && decide (c t=3)
+
+private def credit (c : Fin 4) := c.val-1
+
+private theorem phase_step (c : Fin 4) :
+    4*(if c=3 then 1 else 0)+(c+1).val=c.val+1 ∧
+    3*(if c=3 then 1 else 0)+credit (c+1) ≤ 1+credit c := by
+  fin_cases c <;> decide
+
+/-- The phase change telescopes at each pentagon. Resetting the phase to
+one costs at most one in the first inequality and two in the second. -/
+private theorem telescope (p : ℕ → Bool) (c : ℕ → Fin 4)
+    (reset : ∀ t,p t=false → c (t+1)=1) (advance : ∀ t,0<t → p t=true → c (t+1)=c t+1)
+    (s n : ℕ) (pos : 0<s) :
+    let P := tally p s n
+    let B := tally (marked p c) s n
+    let d := n-P
+    4*B+(c (s+n)).val ≤ P+(c s).val+d ∧ P+(c s).val ≤ 4*B+(c (s+n)).val+2*d ∧
+      3*B+credit (c (s+n)) ≤ P+credit (c s) := by
+  dsimp only
+  induction n generalizing s with
+  | zero => simp [tally]
+  | succ n ih =>
+    have h := ih (s+1) (by omega)
+    rw [show s+1+n=s+(n+1) by omega] at h
+    have bd := tally_le p (s+1) n
+    have phase := phase_step (c s)
+    have size := (c s).isLt
+    cases bit : p s with
+    | false =>
+      have r := reset s bit
+      rw [r] at h
+      simp only [tally,marked,bit,Bool.false_and,Bool.false_eq_true,↓reduceIte,zero_add]
+      change _ ∧ _ ∧ _ at h
+      simp only [credit,Fin.val_one] at *
+      omega
+    | true =>
+      have r := advance s pos bit
+      rw [r] at h
+      simp only [tally,marked,bit,Bool.true_and,decide_eq_true_eq,↓reduceIte]
+      change _ ∧ _ ∧ _ at h
+      omega
+
+theorem bounds (p : ℕ → Bool) (c : ℕ → Fin 4)
+    (reset : ∀ t,p t=false → c (t+1)=1) (advance : ∀ t,0<t → p t=true → c (t+1)=c t+1)
+    (s n : ℕ) (pos : 0<s) :
+    let P := tally p s n
+    let B := tally (marked p c) s n
+    let d := n-P
+    4*B ≤ P+(c s).val+d ∧ P+(c s).val ≤ 4*B+3+2*d ∧ 3*B ≤ P+2 := by
+  dsimp only
+  have h := telescope p c reset advance s n pos
+  have e := (c (s+n)).isLt
+  have a := (c s).isLt
+  dsimp [credit] at h
+  omega
+
+end Erdos64ResetWalk
+
+namespace Erdos64ResetWalk
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedRings Erdos64MixedSpectrum
+open Erdos64MixedPieces Erdos64MixedCount Erdos64MixedNetwork Erdos64ResetSpectrum
+variable {Q V : Type*} {G : SimpleGraph V}
+
+/-- A ring records actual edges and ports in distinct pieces of G. All dyads
+on this ring turn between a middle and a peripheral port. -/
+structure Passage (L : Layout Q G) where
+  m : ℕ
+  q : Fin (m+1) ↪ Q
+  en : Fin (m+1) → Fin 5
+  ex' : Fin (m+1) → Fin 5
+  ne : ∀ i,en i≠ex' i
+  wire : ∀ i,L.Wired (q i,ex' i) (q (i+1),en (i+1))
+  regular : ∀ i,¬(L.tile (q i)).isPent → Regular (numbering (en i)) (numbering (ex' i))
+
+noncomputable def Passage.turn {L : Layout Q G} (W : Passage L) (i : Fin (W.m+1)) :=
+  (L.tile (W.q i)).turn (W.en i) (W.ex' i)
+
+def Passage.pattern {L : Layout Q G} (W : Passage L) (a b d : ℕ) :=
+  count W.turn .adjacent=a ∧ count W.turn .distant=b ∧ count W.turn .central=d
+
+theorem Passage.lift {L : Layout Q G} (W : Passage L) {a b d n : ℕ} (pattern : W.pattern a b d)
+    (h : Attain a b d n) (size : 3 ≤ n) : cycleGraph n ⊑ G := by
+  obtain ⟨rfl,rfl,rfl⟩ := pattern
+  obtain ⟨f,localCost,sum⟩ := weights W.turn h
+  exact (L.ring W.q W.en W.ex' W.wire).lift f (fun i =>
+    (L.tile (W.q i)).turn_path (W.ne i) (W.regular i) (localCost i)) sum size
+
+set_option maxHeartbeats 900000 in
+/-- From every starting piece a counterexample produces either RBB or RAAAA.
+The unique dyad is different from the specified starting piece. -/
+theorem obstruction [Finite Q] [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (avoid : ¬∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G) (root : Q) :
+    ∃ W : Passage L,(W.pattern 0 2 1 ∨ W.pattern 4 0 1) ∧
+      ∀ i,¬(L.tile (W.q i)).isPent → W.q i≠root := by
+  classical
+  have no4 : ¬cycleGraph 4 ⊑ G := fun h => avoid ⟨2,by decide,h⟩
+  have no8 : ¬cycleGraph 8 ⊑ G := fun h => avoid ⟨3,by decide,h⟩
+  have no16 : ¬cycleGraph 16 ⊑ G := fun h => avoid ⟨4,by decide,h⟩
+  obtain ⟨z,out,c,start,step,cross,neq,reset,advance,dyad,policy,skip3,skip5⟩ :=
+    walk L cubic no4 no8 no16 root
+  obtain ⟨s,m,q,en,ex',hm,piece,leave,enter,ports,mates,_,inj,endEq⟩ :=
+    first_ring z out L.mate (L.mate_involutive cubic) step cross neq
+  have wires := L.ring_wires hm q en ex' mates
+  let R := L.ring q en ex' wires
+  let P (i : Fin (m+1)) := (L.tile (q i)).isPent
+  let p (i : ℕ) := decide (L.tile (z i).1).isPent
+  let t (i : Fin m) := (L.tile (q i.succ)).turn (en i.succ) (ex' i.succ)
+  let v := (L.tile (q 0)).turn (en 0) (ex' 0)
+  let all (i : Fin (m+1)) := (L.tile (q i)).turn (en i) (ex' i)
+  have consEq : all=Fin.cons v t := funext (fun i => Fin.cases rfl (fun j => rfl) i)
+  have fp (u : ℕ) : p u=true ↔ (L.tile (z u).1).isPent := by simp [p]
+  have translate (i : Fin m) : q i.succ=(z (s+i.val+1)).1 := by simpa [Nat.add_assoc] using piece i.succ
+  have headP : q 0=(z s).1 := by simpa using piece 0
+  have reg (i : Fin m) (h : ¬P i.succ) : Regular (numbering (en i.succ)) (numbering (ex' i.succ)) := by
+    change ¬(L.tile (q i.succ)).isPent at h
+    rw [enter,leave];rw [piece] at h;exact dyad _ (by simp) h
+  have route (i : Fin m) (k : ℕ) (h : (t i).cost k) : R.path i.succ k :=
+    (L.tile (q i.succ)).turn_path (ports _) (reg i) h
+  have tailcount := pent_count t p (s+1) (fun i => by
+    rw [add_right_comm s 1 i.val,fp,←translate];exact (L.tile (q i.succ)).turn_pent _ _)
+  have distant : count t .distant=tally (marked p c) (s+1) m := by
+    rw [count,card_filter,←sum_bits]
+    apply sum_congr rfl
+    intro i _
+    rw [add_right_comm s 1 i.val]
+    by_cases yes : P i.succ
+    · have yes' : (L.tile (q i.succ)).isPent := yes
+      have now := (translate i) ▸ yes'
+      have h := (policy (s+i.val) now).1
+      simp only [t,Tile.turn,if_pos yes',enter,leave,Fin.val_succ,←Nat.add_assoc,h,
+        marked,(fp _).mpr now,Bool.true_and]
+      by_cases e : c (s+i.val+1)=3 <;> simp [e,pentTurn]
+    · have np : ¬(L.tile (q i.succ)).isPent := yes
+      have miss : p (s+i.val+1)=false := by simp [p,←translate,np]
+      simp [t,Tile.turn,np,marked,miss]
+  have sched := bounds p c (fun j h => reset j (by simpa [p] using h))
+    (fun j hj h => advance j hj ((fp _).mp h)) (s+1) m (by omega)
+  dsimp only at sched
+  rw [←distant,←tailcount] at sched
+  have tailSize := total t
+  have sum := total all
+  have phase := (c (s+1)).isLt
+  have link (j : ℕ) : L.Joins (z j).1 (z (j+1)).1 := by
+    have hw := L.wire_of_cross (z:=((z j).1,out j)) (by simpa [←step] using cross j)
+    exact ⟨out j,(z (j+1)).2,by simpa [←step] using hw⟩
+  have power_large {k : ℕ} (hk : 2≤k) : 3≤2^k :=
+    le_trans (by decide : 3≤2^2) (Nat.pow_le_pow_right (by decide) hk)
+  by_cases closeP : P 0
+  · let W : Passage L := ⟨m,q,en,ex',ports,wires,Fin.cases (fun h => (h closeP).elim) reg⟩
+    change ∃ W : Passage L,_ 
+    refine ⟨W,?_,?_⟩
+    · change (count all .adjacent=0 ∧ count all .distant=2 ∧ count all .central=1) ∨
+          (count all .adjacent=4 ∧ count all .distant=0 ∧ count all .central=1)
+      by_contra exs
+      have triangle := fun h => exs (Or.inl h)
+      have five := fun h => exs (Or.inr h)
+      have notD : v≠.central := ((L.tile (q 0)).turn_pent _ _).mpr closeP
+      have cent : count all .central=count t .central := by simp [consEq,count_cons,notD]
+      let bit := if v=.distant then 1 else 0
+      have how : count all .distant=bit+count t .distant := by rw [consEq,count_cons]
+      have bitBound : bit≤1 := by dsimp [bit];split <;> omega
+      have pure (empty : count all .central=0) : count all .adjacent+count all .distant≠3 ∧
+          count all .adjacent+count all .distant≠5 := by
+        have none : ∀ i,all i≠.central := by simpa [count] using empty
+        have atP (j : ℕ) (hj : j < m+1) : (L.tile (z (s+j)).1).isPent := by
+          have eq := piece (⟨j,hj⟩ : Fin (m+1))
+          rw [←show q ⟨j,hj⟩=(z (s+j)).1 from eq]
+          exact ((L.tile (q ⟨j,hj⟩)).turn_pent _ _).mp (none _)
+        constructor
+        · intro three
+          have order : m=2 := by omega
+          have h := skip3 s (atP 2 (by omega)) (atP 1 (by omega)) (by simpa using atP 0 (by omega))
+          exact h (by simpa [order,Nat.add_assoc] using endEq)
+        · intro five'
+          have order : m=4 := by omega
+          have neq' : (z (s+1+3)).1≠(z (s+1)).1 := by
+            intro e;have := inj (show s+1+3 < s+m+1 by omega) (show s+1 < s+m+1 by omega) e;omega
+          have h := skip5 (s+1) (by simpa [Nat.add_assoc] using atP 4 (by omega))
+            (by simpa [Nat.add_assoc] using atP 3 (by omega)) (atP 1 (by omega)) neq' (link (s+1))
+          have end' : (z (s+1+4)).1=(z s).1 := by simpa [order,Nat.add_assoc] using endEq
+          rw [end'] at h
+          exact h (by simpa using atP 0 (by omega)) (L.joins_symm (link s))
+      obtain ⟨k,hk,hit⟩ := close_pent (a:=count all .adjacent) (b:=count all .distant) (d:=count all .central)
+        (by omega) (by omega) (by omega) (by omega) (by omega) pure triangle five
+      exact avoid ⟨k,hk,W.lift ⟨rfl,rfl,rfl⟩ hit (power_large hk)⟩
+    · intro i nonpent equal
+      change Fin (m+1) at i
+      by_cases zero : i=0
+      · subst i;exact nonpent closeP
+      · have idx := inj (show s+i.val < s+m+1 by have := i.isLt;omega)
+          (show 0 < s+m+1 by omega) ((piece i).symm.trans (equal.trans start.symm))
+        have pos := Fin.pos_iff_ne_zero.mpr zero
+        omega
+  · have phaseOne := reset s (by rwa [←headP])
+    have doubleLink (short : m=1) : count t .central=1 := by
+      have allD : ∀ i,t i=.central := by
+        intro i
+        have zero : i.val=0 := by have := i.isLt;omega
+        by_contra ne
+        have yes := ((L.tile (q i.succ)).turn_pent _ _).mp ne
+        rw [translate,zero,Nat.add_zero] at yes
+        have h := (policy s yes).2
+        rw [short] at endEq
+        exact h endEq
+      simp [count,allD,short]
+    rw [phaseOne] at sched
+    simp only [Fin.val_one] at sched
+    let C := shape (numbering (en 0)) (numbering (ex' 0))
+    obtain ⟨k,hk,cost,hc,l,hit,sizes⟩ := close_dyad (a:=count t .adjacent) (b:=count t .distant)
+      (d:=count t .central) C (by omega) (by intro eq;apply doubleLink;omega) (by omega) (by omega)
+    obtain ⟨f,ok,hs⟩ := weights t hit
+    exfalso
+    refine avoid ⟨k,hk,R.lift (Fin.cons cost f)
+      (Fin.cases ((L.tile (q 0)).dyad_paths closeP (ports 0) hc) (fun i => route i _ (ok i))) ?_ (power_large hk)⟩
+    simpa only [Fin.sum_univ_succ,Fin.cons_zero,Fin.cons_succ,hs,Nat.add_comm] using sizes
+
+end Erdos64ResetWalk
+
+namespace Erdos64ResetWalk
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedRings Erdos64MixedSpectrum
+open Erdos64MixedPieces Erdos64MixedCount Erdos64MixedNetwork
+variable {Q V : Type*} {G : SimpleGraph V}
+
+def Passage.support {L : Layout Q G} (W : Passage L) : Set V :=
+  {v | ∃ i,v∈(L.tile (W.q i)).carrier}
+
+private def nodes : Node ≃ Option (Bool ⊕ Bool × Bool) where
+  toFun
+    | .mid => none
+    | .pole s => some (.inl s)
+    | .side w s => some (.inr (w,s))
+  invFun
+    | none => .mid
+    | some (.inl s) => .pole s
+    | some (.inr (w,s)) => .side w s
+  left_inv n := by cases n <;> rfl
+  right_inv n := by rcases n with _|(_|⟨_,_⟩) <;> rfl
+
+theorem tile_size (T : Tile G) (i j : Fin 5) :
+    T.carrier.ncard=5+2*(if T.turn i j=.central then 1 else 0) := by
+  classical
+  cases T with
+  | pent c iso =>
+    change (Set.range c).ncard=_
+    rw [Set.ncard_range_of_injective (f:=⇑c) c.injective]
+    have h := ((Tile.pent c iso).turn_pent i j).mpr trivial
+    simp [h]
+  | theta f edges =>
+    change (Set.range f).ncard=_
+    rw [Set.ncard_range_of_injective f.injective,Nat.card_congr nodes]
+    simp [Tile.turn,Tile.isPent,Nat.card_eq_fintype_card]
+
+theorem Passage.support_size [Fintype V] {L : Layout Q G} (W : Passage L) :
+    W.support.ncard=5*(W.m+1)+2*count W.turn .central := by
+  classical
+  let block (i : Fin (W.m+1)) := (L.tile (W.q i)).carrier.toFinset
+  have support : W.support=↑(univ.biUnion block) := by ext v;simp [Passage.support,block]
+  have apart : (↑(univ : Finset (Fin (W.m+1))) : Set _).PairwiseDisjoint block := by
+    intro i _ j _ ne
+    exact Finset.disjoint_left.mpr (fun {v} hv hw => Set.disjoint_left.mp
+      (L.apart _ _ (W.q.injective.ne ne)) (by simpa [block] using hv) (by simpa [block] using hw))
+  have size (i : Fin (W.m+1)) :
+      (block i).card=5+2*(if W.turn i=.central then 1 else 0) := by
+    have eq : (↑(block i) : Set V)=(L.tile (W.q i)).carrier := by simp [block]
+    rw [←Set.ncard_coe_finset,eq]
+    exact tile_size (L.tile (W.q i)) (W.en i) (W.ex' i)
+  rw [support,Set.ncard_coe_finset,card_biUnion apart]
+  simp only [size,sum_add_distrib,←mul_sum,count,card_filter,sum_const,card_univ,Fintype.card_fin,smul_eq_mul]
+  omega
+
+private theorem restrict_path {S A : Set V} (sub : A⊆S) {x y : S} {n : ℕ}
+    (h : InPiece G A x.val y.val n) : InPiece (G.induce S) (Subtype.val ⁻¹' A) x y n := by
+  obtain ⟨l,len,nd,chain,first,last,inside⟩ := h
+  let w := l.attachWith (·∈S) (fun v hv => sub (inside v hv))
+  have eq : w.map Subtype.val=l := List.attachWith_map_subtype_val _
+  refine ⟨w,by simpa using (congrArg List.length eq).trans len,List.Nodup.of_map _ (eq ▸ nd),
+    (List.isChain_map (R:=G.Adj) Subtype.val).mp (eq ▸ chain),?_,?_,?_⟩
+  · apply Option.map_injective Subtype.val_injective
+    rw [←List.head?_map,eq];exact first
+  · apply Option.map_injective Subtype.val_injective
+    rw [←List.getLast?_map,eq];exact last
+  · intro v hv
+    exact inside _ (eq ▸ List.mem_map_of_mem (f:=Subtype.val) hv)
+
+theorem Passage.support_lift {L : Layout Q G} (W : Passage L) {a b d n : ℕ}
+    (pattern : W.pattern a b d) (h : Attain a b d n) (size : 3 ≤ n) :
+    cycleGraph n ⊑ G.induce W.support := by
+  let tile (i : Fin (W.m+1)) := L.tile (W.q i)
+  let point (i : Fin (W.m+1)) (j : Fin 5) : W.support := ⟨(tile i).point j,i,(tile i).mem j⟩
+  let R : Ring (G.induce W.support) (W.m+1) := {
+    piece := fun i => Subtype.val ⁻¹' (tile i).carrier
+    entry := fun i => point i (W.en i)
+    exit := fun i => point i (W.ex' i)
+    apart := fun i j ne => Set.disjoint_left.mpr (fun {v} hx hy =>
+      Set.disjoint_left.mp (L.apart _ _ (W.q.injective.ne ne)) hx hy)
+    link := fun i => (W.wire i).2 }
+  obtain ⟨rfl,rfl,rfl⟩ := pattern
+  obtain ⟨f,cost,sum⟩ := weights W.turn h
+  apply R.lift f _ sum size
+  intro i
+  exact restrict_path (fun v hv => (show v∈W.support from ⟨i,hv⟩))
+    ((tile i).turn_path (W.ne i) (W.regular i) (cost i))
+
+/-- One local region contains all the displayed lengths simultaneously. -/
+theorem Passage.spectra [Fintype V] {L : Layout Q G} (W : Passage L)
+    (pat : W.pattern 0 2 1 ∨ W.pattern 4 0 1) :
+    (W.support.ncard=17 ∧ ∀ n : ℕ,9 ≤ n → n ≤ 15 → cycleGraph n ⊑ G.induce W.support) ∨
+    (W.support.ncard=27 ∧ ∀ x y : ℕ,x ≤ 5 → y ≤ 1 → cycleGraph (11+3*x+y) ⊑ G.induce W.support) := by
+  have all := total W.turn
+  have size := W.support_size
+  rcases pat with tri|pent
+  · obtain ⟨a,b,d⟩ := tri
+    refine .inl ⟨by omega,?_⟩
+    intro n lo' hi'
+    exact W.support_lift (a:=0) (b:=2) (d:=1) ⟨a,b,d⟩ (realize (by simp only [Fits,lo,hi];omega)) (by omega)
+  · obtain ⟨a,b,d⟩ := pent
+    refine .inr ⟨by omega,?_⟩
+    intro x y hx hy
+    exact W.support_lift (a:=4) (b:=0) (d:=1) ⟨a,b,d⟩ ⟨x,by omega,y,by omega,by simp [lo]⟩ (by omega)
+
+end Erdos64ResetWalk
+
+namespace Erdos64ResetWalk
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedRings Erdos64MixedSpectrum
+open Erdos64MixedPieces Erdos64MixedCount Erdos64MixedNetwork
+variable {Q V : Type*} {G : SimpleGraph V}
+
+theorem Passage.unique_dyad {L : Layout Q G} (W : Passage L)
+    (pattern : W.pattern 0 2 1 ∨ W.pattern 4 0 1) : ∃! i,¬(L.tile (W.q i)).isPent := by
+  classical
+  have one : count W.turn .central=1 := pattern.elim (fun h => h.2.2) (fun h => h.2.2)
+  obtain ⟨i,eq⟩ := Finset.card_eq_one.mp one
+  have loc (j : Fin (W.m+1)) : ¬(L.tile (W.q j)).isPent ↔ j=i := by
+    have h := Finset.ext_iff.mp eq j
+    simp only [mem_filter,mem_univ,true_and,mem_singleton] at h
+    have kind := (L.tile (W.q j)).turn_pent (W.en j) (W.ex' j)
+    change W.turn j≠.central ↔ _ at kind
+    tauto
+  exact ⟨i,(loc i).mpr rfl,fun j hj => (loc j).mp hj⟩
+
+theorem two_passages [Finite Q] [Nonempty Q] [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (avoid : ¬∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G) :
+    ∃ W Z : Passage L,(W.pattern 0 2 1 ∨ W.pattern 4 0 1) ∧ (Z.pattern 0 2 1 ∨ Z.pattern 4 0 1) ∧
+      ∃ i j,¬(L.tile (W.q i)).isPent ∧ ¬(L.tile (Z.q j)).isPent ∧
+        (∀ k,W.q i≠Z.q k) ∧ (∀ k,Z.q j≠W.q k) := by
+  obtain ⟨W,pW,_⟩ := obstruction L cubic avoid (Classical.arbitrary Q)
+  obtain ⟨i,di,only⟩ := W.unique_dyad pW
+  obtain ⟨Z,pZ,miss⟩ := obstruction L cubic avoid (W.q i)
+  obtain ⟨j,dj,_⟩ := Z.unique_dyad pZ
+  refine ⟨W,Z,pW,pZ,i,j,di,dj,?_,?_⟩
+  · intro k e
+    exact miss k (e ▸ di) e.symm
+  · intro k e
+    have dk : ¬(L.tile (W.q k)).isPent := by rwa [←e]
+    have h := only k dk
+    exact miss j dj (e.trans (congrArg W.q h))
+
+/-- The two spectra are alternatives, each belonging to one induced subgraph. -/
+def Rich (G : SimpleGraph V) (S : Set V) : Prop :=
+  (S.ncard=17 ∧ ∀ n : ℕ,9 ≤ n → n ≤ 15 → cycleGraph n ⊑ G.induce S) ∨
+  (S.ncard=27 ∧ ∀ x y : ℕ,x ≤ 5 → y ≤ 1 → cycleGraph (11+3*x+y) ⊑ G.induce S)
+
+theorem rich_regions {V : Type} (G : SimpleGraph V) [Fintype V] [DecidableRel G.Adj]
+    (nonempty : Nonempty V) (cubic : ∀ x,G.degree x=3)
+    (covered : ∀ x,∃ c : (cycleGraph 5).Copy G,x∈Set.range c)
+    (avoid : ¬∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G) :
+    ∃ S T : Set V,Rich G S ∧ Rich G T ∧ 7 ≤ (S\T).ncard ∧ 7 ≤ (T\S).ncard := by
+  classical
+  have no4 : ¬cycleGraph 4 ⊑ G := fun h => avoid ⟨2,by decide,h⟩
+  have no8 : ¬cycleGraph 8 ⊑ G := fun h => avoid ⟨3,by decide,h⟩
+  obtain ⟨Q,fq,⟨L⟩⟩ := layout_exists G (fun v => (cubic v).le) no4 no8 covered
+  obtain ⟨v⟩ := nonempty
+  obtain ⟨q,_⟩ := L.cover v
+  let _ : Nonempty Q := ⟨q⟩
+  obtain ⟨W,Z,pW,pZ,i,j,di,dj,missW,missZ⟩ := two_passages L cubic avoid
+  have privateSize (A B : Passage L) (k : Fin (A.m+1)) (dk : ¬(L.tile (A.q k)).isPent)
+      (skip : ∀ l,A.q k≠B.q l) : 7 ≤ (A.support\B.support).ncard := by
+    have sub : (L.tile (A.q k)).carrier⊆A.support\B.support := by
+      intro x hx
+      refine ⟨⟨k,hx⟩,?_⟩
+      rintro ⟨l,hl⟩
+      exact Set.disjoint_left.mp (L.apart _ _ (skip l)) hx hl
+    have h := Set.ncard_mono sub
+    have size := tile_size (L.tile (A.q k)) (A.en k) (A.ex' k)
+    have typ := (L.tile (A.q k)).turn_pent (A.en k) (A.ex' k)
+    have central : (L.tile (A.q k)).turn (A.en k) (A.ex' k)=.central := by tauto
+    simp [central] at size
+    omega
+  exact ⟨W.support,Z.support,W.spectra pW,Z.spectra pZ,privateSize W Z i di missW,privateSize Z W j dj missZ⟩
+
+end Erdos64ResetWalk
+
+
+namespace Erdos64ResetWalk
+open SimpleGraph Erdos64MixedRings Erdos64MixedCount Erdos64MixedNetwork
+
+/-- Any two-coloring of the pieces with every wire bichromatic precludes
+both surviving odd rings. -/
+theorem bipartite_layout {V Q : Type*} {G : SimpleGraph V} [Fintype V] [DecidableRel G.Adj]
+    [Finite Q] [Nonempty Q] (L : Layout Q G) (cubic : ∀ x,G.degree x=3)
+    (color : Q → Bool) (proper : ∀ q r,L.Joins q r → color q≠color r) :
+    ∃ k : ℕ,2≤k ∧ cycleGraph (2^k) ⊑ G := by
+  by_contra avoid
+  obtain ⟨W,pat,_⟩ := obstruction L cubic avoid (Classical.arbitrary Q)
+  have total' := total W.turn
+  have shape : W.m+1=3 ∨ W.m+1=5 := by
+    rcases pat with ⟨a,b,d⟩|⟨a,b,d⟩ <;> omega
+  let idx (i : ℕ) := Fin.ofNat (W.m+1) i
+  let f (i : ℕ) := color (W.q (idx i))
+  have step (i : ℕ) : idx (i+1)=idx i+1 := by
+    change Fin.ofNat (W.m+1) (i+1) = Fin.ofNat (W.m+1) i + 1
+    have h : (1 : Fin (W.m+1)).val=1 := by simp [Nat.mod_eq_of_lt (show 1 < W.m+1 by omega)]
+    rw [Fin.ofNat_add i (1 : Fin (W.m+1)),h]
+  have flip (i : ℕ) : f (i+1)=(!f i) := by
+    have dif : f i ≠ f (i+1) := by
+      dsimp only [f]
+      rw [step]
+      exact proper _ _ ⟨_,_,W.wire _⟩
+    cases h : f i <;> cases h' : f (i+1) <;> simp_all
+  have wrap : f (W.m+1)=f 0 := by
+    have h : idx (W.m+1)=idx 0 := by apply Fin.ext;simp [idx,Fin.ofNat]
+    dsimp only [f];rw [h]
+  have every (i : ℕ) : f i=(if i%2=0 then f 0 else !f 0) := by
+    induction i with
+    | zero => simp
+    | succ i h => rw [flip,h];split <;> rename_i rem
+                  · simp [show (i+1)%2≠0 by omega]
+                  · simp [show (i+1)%2=0 by omega]
+  have neq : f 0≠(!f 0) := by cases f 0 <;> decide
+  have eq := every (W.m+1)
+  rw [wrap,if_neg (by omega)] at eq
+  exact neq eq
+
+end Erdos64ResetWalk
+
+
+/- Length tests for splicing rings and for deleting a matching of pentagon wires. -/
+namespace Erdos64ResetWalk
+open SimpleGraph Erdos64MixedCount Erdos64MixedPieces Erdos64MixedSpectrum Erdos64MixedNetwork Erdos64MixedRings
+
+theorem Passage.two_dyads {Q V : Type*} {G : SimpleGraph V} {L : Layout Q G} (W : Passage L)
+    {a b : ℕ} (shape : W.pattern a b 2) (lower : 2 ≤ a+b) (upper : a+b ≤ 6) (distant : b ≤ 2) :
+    cycleGraph 16 ⊑ G ∨ cycleGraph 32 ⊑ G := by
+  by_cases small : a+b ≤ 4
+  · exact .inl (W.lift shape (realize (by unfold Fits lo hi; omega)) (by decide))
+  · exact .inr (W.lift shape (realize (by unfold Fits lo hi; omega)) (by decide))
+
+/-- First-intersection possibilities along the two routes from the midpoint's neighboring pentagon. -/
+theorem first_meeting {a b : ℕ} (lower : 3 ≤ a+b) (upper : a+b ≤ 6) (someB : 1 ≤ b)
+    (fewB : b ≤ 2) : Attain a b 0 8 ∨ Attain a b 0 16 ∨ (a=4 ∧ b=1) := by
+  have h : Fits a b 0 8 ∨ Fits a b 0 16 ∨ (a=4 ∧ b=1) := by unfold Fits lo hi;omega
+  exact h.imp realize (fun h => h.imp_left realize)
+
+/-- A pure three- or five-piece return allowed by the phase rule has only two possible obstructions. -/
+theorem pure_short {a b : ℕ} (short : a+b=3 ∨ a+b=5) (spacing : 3*b ≤ a+b+4) :
+    Attain a b 0 8 ∨ Attain a b 0 16 ∨ (a=3 ∧ b=0) ∨ (a=4 ∧ b=1) := by
+  have h : Fits a b 0 8 ∨ Fits a b 0 16 ∨ (a=3 ∧ b=0) ∨ (a=4 ∧ b=1) := by
+    unfold Fits lo hi; omega
+  exact h.imp realize (fun h => h.imp_left realize)
+
+/-- All the arbitrary dyad turns used in the single-dyad splices. The pairs (a,b) list
+the numbers of adjacent and distant pentagon turns on the new ring. -/
+theorem anchor_splice (C : ClosingDyad) {a b : ℕ}
+    (cases' : (a=2 ∧ b=0) ∨ (a=1 ∧ b=1) ∨ (a=1 ∧ b=2) ∨
+      (a=6 ∧ b=1) ∨ (a=4 ∧ b=1) ∨ (a=3 ∧ b=2)) :
+    ∃ c, C.cost c ∧ (ShiftFits a b 0 8 c ∨ ShiftFits a b 0 16 c ∨ ShiftFits a b 0 32 c) := by
+  let usable c := C.cost c ∧ (ShiftFits a b 0 8 c ∨ ShiftFits a b 0 16 c ∨ ShiftFits a b 0 32 c)
+  have h : usable 2 ∨ usable 3 ∨ usable 4 ∨ usable 5 ∨ usable 6 ∨ usable 7 := by
+    rcases cases' with ⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩|⟨rfl,rfl⟩
+    all_goals cases C <;> norm_num [usable,ClosingDyad.cost,ShiftFits,Fits,lo,hi]
+  rcases h with h|h|h|h|h|h
+  exacts [⟨2,h⟩,⟨3,h⟩,⟨4,h⟩,⟨5,h⟩,⟨6,h⟩,⟨7,h⟩]
+
+/-- If one wire is deleted from a pentagon, at most one port in a double link
+can be unable to take a requested turn. A double link uses adjacent ports. -/
+theorem parallel_pair (u v r : Fin 5) (uv : pentKind u v=.adjacent) :
+    (pentKind u r≠.adjacent ∨ pentKind v r≠.adjacent) := by
+  have diff (i j : Fin 5) (h : pentKind i j=.adjacent) : j-i=1 ∨ j-i=4 := by
+    by_contra missing
+    simp [pentKind,missing] at h
+  by_contra! both
+  have eq : r-u=(r-v)+(v-u) := by abel
+  rcases diff u r both.1 with a|a <;> rcases diff v r both.2 with b|b <;>
+    rcases diff u v uv with c|c <;> rw [a,b,c] at eq <;> exact absurd eq (by decide)
+
+/-- Replacing a common triangle edge by its other two edges (or bypassing the
+middle of a three-pentagon overlap) produces these lengths. -/
+theorem triangle_detour {a b : ℕ} (pieces : a+b=3 ∨ a+b=5) (few : b ≤ 2) :
+    Attain a b 1 16 := realize (by unfold Fits lo hi; omega)
+
+/-- Splicing an all-adjacent pentagon triangle into two disjoint RAAAA
+rings at two different vertices contributes five vertices at each junction. -/
+theorem two_triangle_splices : Attain 7 0 2 (32-10) := by
+  exact ⟨0,by decide,2,by decide,rfl⟩
+
+theorem Passage.pure_five_spectrum {Q V : Type*} {G : SimpleGraph V} [Fintype V]
+    {L : Layout Q G} (W : Passage L) (shape : W.pattern 4 1 0) :
+    W.support.ncard=25 ∧ ∀ x y : ℕ, x≤4 → y≤1 → cycleGraph (11+3*x+y) ⊑ G.induce W.support := by
+  obtain ⟨a,b,d⟩ := shape
+  have total' := total W.turn
+  have size := W.support_size
+  refine ⟨by omega,?_⟩
+  intro x y hx hy
+  exact W.support_lift (a:=4) (b:=1) (d:=0) ⟨a,b,d⟩
+    ⟨x,by omega,y,by omega,by simp [lo]⟩ (by omega)
+
+end Erdos64ResetWalk
+
+
+namespace Erdos64ResetWalk
+open SimpleGraph Function Finset Erdos64DyadFactor Erdos64MixedPieces Erdos64MixedSpectrum
+open Erdos64MixedNetwork Erdos64MixedRings Erdos64MixedCount Erdos64ResetSpectrum
+variable {Q V : Type*} {G : SimpleGraph V}
+
+theorem close_unrestricted {a b d : ℕ} (pent : 1≤a+b) (size : 2≤a+b+d)
+    (lower : a+b≤4*b+4+2*d) (upper : 4*b≤a+b+d+6) (space : 3*b≤a+b+4)
+    (rbb : ¬(a=0 ∧ b=2 ∧ d=1)) (raaaa : ¬(a=4 ∧ b=0 ∧ d=1))
+    (aaa : ¬(a=3 ∧ b=0 ∧ d=0)) (aaaab : ¬(a=4 ∧ b=1 ∧ d=0)) :
+    ∃ k : ℕ, 2≤k ∧ Attain a b d (2^k) := by
+  by_cases pure : d=0 → a+b≠3 ∧ a+b≠5
+  · exact close_pent pent size lower upper space pure rbb raaaa
+  push Not at pure
+  obtain ⟨rfl,short⟩ := pure
+  rcases pure_short (show a+b=3 ∨ a+b=5 by tauto) space with eight|sixteen|⟨pa,pb⟩|⟨pa,pb⟩
+  exacts [⟨3,by decide,eight⟩,⟨4,by decide,sixteen⟩,
+    (aaa ⟨pa,pb,rfl⟩).elim,(aaaab ⟨pa,pb,rfl⟩).elim]
+
+/-- Starting with an allowed wire, these local choices suffice. The set of allowed
+outgoing wires may depend on direction; it can encode a deleted matching and
+the entry restrictions on parallel links. -/
+structure LocalRule (L : Layout Q G) (allowed : Q × Fin 5 → Prop) where
+  seed : Q × Fin 5
+  seedAllowed : allowed seed
+  seedCross : L.dest seed.1 seed.2 ≠ seed.1
+  chooseExit : ∀ (prev : Q × Fin 5), allowed prev → L.dest prev.1 prev.2 ≠ prev.1 →
+    ∀ far : Bool, let entry := L.mate prev
+      ∃ j, allowed (entry.1,j) ∧ j≠entry.2 ∧ L.dest entry.1 j≠entry.1 ∧
+        (¬(L.tile entry.1).isPent → Regular (numbering entry.2) (numbering j)) ∧
+        ((L.tile entry.1).isPent → pentKind entry.2 j=pentTurn far ∧ L.dest entry.1 j≠prev.1)
+
+set_option maxHeartbeats 900000 in
+theorem surviving_ring [Finite Q] [Fintype V] [DecidableRel G.Adj] (L : Layout Q G)
+    (cubic : ∀ x,G.degree x=3) (avoid : ¬∃ k : ℕ,2≤k ∧ cycleGraph (2^k) ⊑ G)
+    (allowed : Q × Fin 5 → Prop)
+    (z : ℕ → Q × Fin 5) (out : ℕ → Fin 5) (c : ℕ → Fin 4)
+    (enabled : ∀ i,allowed ((z i).1,out i))
+    (step : ∀ i,z (i+1)=L.mate ((z i).1,out i))
+    (cross : ∀ i,(z i).1≠(z (i+1)).1)
+    (neq : ∀ i : ℕ, 0 < i → (z i).2≠out i)
+    (reset : ∀ i : ℕ, ¬(L.tile (z i).1).isPent → c (i+1)=1)
+    (advance : ∀ i : ℕ, 0 < i → (L.tile (z i).1).isPent → c (i+1)=c i+1)
+    (dyad : ∀ i : ℕ, 0 < i → ¬(L.tile (z i).1).isPent → Regular (numbering (z i).2) (numbering (out i)))
+    (policy : ∀ i,(L.tile (z (i+1)).1).isPent →
+      pentKind (z (i+1)).2 (out (i+1))=pentTurn (decide (c (i+1)=3)) ∧ (z (i+2)).1≠(z i).1) :
+    ∃ W : Passage L, (W.pattern 0 2 1 ∨ W.pattern 4 0 1 ∨ W.pattern 3 0 0 ∨ W.pattern 4 1 0) ∧
+      ∀ i,allowed (W.q i,W.ex' i) := by
+  classical
+  obtain ⟨s,m,q,en,ex',hm,piece,leave,enter,ports,mates,_,inj,endEq⟩ :=
+    first_ring z out L.mate (L.mate_involutive cubic) step cross neq
+  have wires := L.ring_wires hm q en ex' mates
+  let R := L.ring q en ex' wires
+  let P (i : Fin (m+1)) := (L.tile (q i)).isPent
+  let p (i : ℕ) := decide (L.tile (z i).1).isPent
+  let t (i : Fin m) := (L.tile (q i.succ)).turn (en i.succ) (ex' i.succ)
+  let v := (L.tile (q 0)).turn (en 0) (ex' 0)
+  let all (i : Fin (m+1)) := (L.tile (q i)).turn (en i) (ex' i)
+  have consEq : all=Fin.cons v t := funext (fun i => Fin.cases rfl (fun j => rfl) i)
+  have fp (u : ℕ) : p u=true ↔ (L.tile (z u).1).isPent := by simp [p]
+  have translate (i : Fin m) : q i.succ=(z (s+i.val+1)).1 := by simpa [Nat.add_assoc] using piece i.succ
+  have headP : q 0=(z s).1 := by simpa using piece 0
+  have reg (i : Fin m) (h : ¬P i.succ) : Regular (numbering (en i.succ)) (numbering (ex' i.succ)) := by
+    change ¬(L.tile (q i.succ)).isPent at h
+    rw [enter,leave];rw [piece] at h;exact dyad _ (by simp) h
+  have route (i : Fin m) (k : ℕ) (h : (t i).cost k) : R.path i.succ k :=
+    (L.tile (q i.succ)).turn_path (ports _) (reg i) h
+  have tailcount := pent_count t p (s+1) (fun i => by
+    rw [add_right_comm s 1 i.val,fp,←translate];exact (L.tile (q i.succ)).turn_pent _ _)
+  have distant : count t .distant=tally (marked p c) (s+1) m := by
+    rw [count,card_filter,←sum_bits]
+    apply sum_congr rfl
+    intro i _
+    rw [add_right_comm s 1 i.val]
+    by_cases yes : P i.succ
+    · have yes' : (L.tile (q i.succ)).isPent := yes
+      have now := (translate i) ▸ yes'
+      have h := (policy (s+i.val) now).1
+      simp only [t,Tile.turn,if_pos yes',enter,leave,Fin.val_succ,←Nat.add_assoc,h,
+        marked,(fp _).mpr now,Bool.true_and]
+      by_cases e : c (s+i.val+1)=3 <;> simp [e,pentTurn]
+    · have np : ¬(L.tile (q i.succ)).isPent := yes
+      have miss : p (s+i.val+1)=false := by simp [p,←translate,np]
+      simp [t,Tile.turn,np,marked,miss]
+  have sched := bounds p c (fun j h => reset j (by simpa [p] using h))
+    (fun j hj h => advance j hj ((fp _).mp h)) (s+1) m (by omega)
+  dsimp only at sched
+  rw [←distant,←tailcount] at sched
+  have tailSize := total t
+  have sum := total all
+  have phase := (c (s+1)).isLt
+  have power_large {k : ℕ} (hk : 2≤k) : 3≤2^k :=
+    le_trans (by decide : 3≤2^2) (Nat.pow_le_pow_right (by decide) hk)
+  by_cases closeP : P 0
+  · let W : Passage L := ⟨m,q,en,ex',ports,wires,Fin.cases (fun h => (h closeP).elim) reg⟩
+    change ∃ W : Passage L,_ 
+    refine ⟨W,?_,?_⟩
+    · change (count all .adjacent=0 ∧ count all .distant=2 ∧ count all .central=1) ∨
+          (count all .adjacent=4 ∧ count all .distant=0 ∧ count all .central=1) ∨
+          (count all .adjacent=3 ∧ count all .distant=0 ∧ count all .central=0) ∨
+          (count all .adjacent=4 ∧ count all .distant=1 ∧ count all .central=0)
+      have notD : v≠.central := ((L.tile (q 0)).turn_pent _ _).mpr closeP
+      have cent : count all .central=count t .central := by simp [consEq,count_cons,notD]
+      let bit := if v=.distant then 1 else 0
+      have how : count all .distant=bit+count t .distant := by rw [consEq,count_cons]
+      have bitBound : bit≤1 := by dsimp [bit];split <;> omega
+      have counts :
+          1≤count all .adjacent+count all .distant ∧ 2≤count all .adjacent+count all .distant+count all .central ∧
+          count all .adjacent+count all .distant≤4*count all .distant+4+2*count all .central ∧
+          4*count all .distant≤count all .adjacent+count all .distant+count all .central+6 ∧
+          3*count all .distant≤count all .adjacent+count all .distant+4 := by omega
+      by_contra exs
+      have triangle := fun h => exs (Or.inl h)
+      have five := fun h => exs (Or.inr (Or.inl h))
+      have aaa := fun h => exs (Or.inr (Or.inr (Or.inl h)))
+      have aaaab := fun h => exs (Or.inr (Or.inr (Or.inr h)))
+      obtain ⟨k,hk,hit⟩ := close_unrestricted (a:=count all .adjacent) (b:=count all .distant) (d:=count all .central)
+        counts.1 counts.2.1 counts.2.2.1 counts.2.2.2.1 counts.2.2.2.2 triangle five aaa aaaab
+      exact avoid ⟨k,hk,W.lift ⟨rfl,rfl,rfl⟩ hit (power_large hk)⟩
+    · intro i
+      change allowed (q i, ex' i)
+      simpa only [piece,leave] using enabled (s+i.val)
+  · have phaseOne := reset s (by rwa [←headP])
+    have doubleLink (short : m=1) : count t .central=1 := by
+      have allD : ∀ i,t i=.central := by
+        intro i
+        have zero : i.val=0 := by have := i.isLt;omega
+        by_contra ne
+        have yes := ((L.tile (q i.succ)).turn_pent _ _).mp ne
+        rw [translate,zero,Nat.add_zero] at yes
+        have h := (policy s yes).2
+        rw [short] at endEq
+        exact h endEq
+      simp [count,allD,short]
+    rw [phaseOne] at sched
+    simp only [Fin.val_one] at sched
+    let C := shape (numbering (en 0)) (numbering (ex' 0))
+    obtain ⟨k,hk,cost,hc,l,hit,sizes⟩ := close_dyad (a:=count t .adjacent) (b:=count t .distant)
+      (d:=count t .central) C (by omega) (by intro eq;apply doubleLink;omega) (by omega) (by omega)
+    obtain ⟨f,ok,hs⟩ := weights t hit
+    exfalso
+    refine avoid ⟨k,hk,R.lift (Fin.cons cost f)
+      (Fin.cases ((L.tile (q 0)).dyad_paths closeP (ports 0) hc) (fun i => route i _ (ok i))) ?_ (power_large hk)⟩
+    simpa only [Fin.sum_univ_succ,Fin.cons_zero,Fin.cons_succ,hs,Nat.add_comm] using sizes
+
+/-- If an allowed-wire system locally supports every scheduled transition,
+then a counterexample has one of the four short rings using its allowed wires. -/
+theorem LocalRule.forces [Finite Q] [Fintype V] [DecidableRel G.Adj] {L : Layout Q G}
+    {allowed : Q × Fin 5 → Prop} (rule : LocalRule L allowed) (cubic : ∀ x,G.degree x=3)
+    (avoid : ¬∃ k : ℕ,2≤k ∧ cycleGraph (2^k) ⊑ G) :
+    ∃ W : Passage L, (W.pattern 0 2 1 ∨ W.pattern 4 0 1 ∨ W.pattern 3 0 0 ∨ W.pattern 4 1 0) ∧
+      ∀ i,allowed (W.q i,W.ex' i) := by
+  classical
+  let E := {e : Q × Fin 5 // allowed e ∧ L.dest e.1 e.2 ≠ e.1}
+  let entry (e : E) := L.mate e.val
+  let pick (e : E) (c : Fin 4) :=
+    (rule.chooseExit e.val e.property.1 e.property.2 (decide (c=3))).choose
+  have spec (e : E) (c : Fin 4) := (rule.chooseExit e.val e.property.1 e.property.2 (decide (c=3))).choose_spec
+  let next (v : E × Fin 4) : E × Fin 4 :=
+    (⟨((entry v.1).1,pick v.1 v.2),(spec v.1 v.2).1,(spec v.1 v.2).2.2.1⟩,
+     if (L.tile (entry v.1).1).isPent then v.2+1 else 1)
+  let h : ℕ → E × Fin 4 := Nat.rec (⟨rule.seed,rule.seedAllowed,rule.seedCross⟩,1) (fun _ => next)
+  let z : ℕ → Q × Fin 5 := fun n => match n with | 0 => rule.seed | t+1 => entry (h t).1
+  let c : ℕ → Fin 4 := fun n => match n with | 0 => 1 | t+1 => (h t).2
+  let out (i : ℕ) := (h i).1.val.2
+  have source (i : ℕ) : (z i).1=(h i).1.val.1 := by cases i <;> rfl
+  have wire (i : ℕ) : ((z i).1,out i)=(h i).1.val := by rw [source]
+  apply surviving_ring L cubic avoid allowed z out c
+  · intro i;rw [wire];exact (h i).1.property.1
+  · intro i;rw [wire]
+  · intro i;rw [source i];exact (h i).1.property.2.symm
+  · rintro (_|i) pos
+    · omega
+    · exact (spec (h i).1 (h i).2).2.1.symm
+  · rintro (_|i) np
+    · rfl
+    · exact if_neg np
+  · rintro (_|i) pos pp
+    · omega
+    · exact if_pos pp
+  · rintro (_|i) pos np
+    · omega
+    · exact (spec (h i).1 (h i).2).2.2.2.1 np
+  · intro i pp
+    have both := (spec (h i).1 (h i).2).2.2.2.2 pp
+    exact ⟨both.1,by rw [source i];exact both.2⟩
+
+end Erdos64ResetWalk
+
+
+
+/- Avoiding one deleted port at each pentagon of a cubic layout. -/
+namespace Erdos64PentagonMatching
+open SimpleGraph Function Erdos64MixedNetwork Erdos64MixedPieces Erdos64MixedRings Erdos64MixedLocal
+open Erdos64DyadFactor Erdos64ResetWalk Erdos64MixedSpectrum
+
+variable {Q V : Type*} {G : SimpleGraph V} {L : Layout Q G}
+
+/-- We only need a bound on the number of deleted ports at the *source* of an edge. -/
+structure Mask (L : Layout Q G) where
+  deleted : Q × Fin 5 → Prop
+  pent : ∀ z, deleted z → (L.tile z.1).isPent
+  unique : ∀ q i j, deleted (q,i) → deleted (q,j) → i=j
+
+/-- An incoming port is restricted only on a double link. -/
+def Mask.bad (M : Mask L) (z : Q × Fin 5) : Prop :=
+  (L.tile z.1).isPent ∧ ∃ j r, z.2≠j ∧ L.dest z.1 z.2=L.dest z.1 j ∧
+    pentKind z.2 j=.adjacent ∧ M.deleted (z.1,r) ∧ pentKind z.2 r=.adjacent
+
+def Mask.allowed (M : Mask L) (e : Q × Fin 5) := ¬M.deleted e ∧ ¬M.bad (L.mate e)
+
+private theorem choices (i : Fin 5) (far : Bool) :
+    ∃ j k : Fin 5,i≠j ∧ i≠k ∧ j≠k ∧ pentKind i j=pentTurn far ∧ pentKind i k=pentTurn far := by
+  cases far
+  · exact ⟨i+1,i+4,by simp,by simp,fun h => (by decide : (1 : Fin 5)≠4) (add_left_cancel h),
+      by simp [pentKind,pentTurn],by simp [pentKind,pentTurn]⟩
+  · exact ⟨i+2,i+3,by simp,by simp,fun h => (by decide : (2 : Fin 5)≠3) (add_left_cancel h),
+      by simp [pentKind,pentTurn],by simp [pentKind,pentTurn]⟩
+
+section
+variable [Fintype V] [DecidableRel G.Adj] (L) (cubic : ∀ x,G.degree x=3)
+  (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+
+include cubic no8
+
+/-- The two ports of any double link at a pentagon must be adjacent. -/
+theorem double_adj {q d : Q} (pq : (L.tile q).isPent) {i j u v : Fin 5}
+    (w : L.Wired (q,i) (d,u)) (w' : L.Wired (q,j) (d,v)) (ne : i≠j) :
+    pentKind i j=.adjacent := by
+  by_contra n
+  have far : pentKind i j=.distant := by unfold pentKind at *;split at * <;> simp_all
+  obtain ⟨a,b,ha,hb,sum⟩ := distant_makes_eight ((L.tile d).four_or_five (L.other_ports cubic w w' ne))
+  rw [←far] at ha
+  exact no8 (sum ▸ L.two_lift w w' ((L.tile q).pent_paths pq ne ha) hb (by omega))
+
+theorem double_peripheral {q d : Q} (pq : (L.tile q).isPent) (dd : ¬(L.tile d).isPent)
+    {i j u v : Fin 5} (w : L.Wired (q,i) (d,u)) (w' : L.Wired (q,j) (d,v)) (ne : i≠j) :
+    numbering u≠none ∧ numbering v≠none := by
+  have uv : v≠u := L.other_ports cubic w w' ne
+  have kind := double_adj L cubic no8 pq w w' ne
+  have impossible (r : Regular (numbering v) (numbering u)) : False := by
+    have left : (L.tile q).Path i j 2 := (L.tile q).pent_paths pq ne (by rw [kind];exact Or.inl rfl)
+    have right : (L.tile d).Path v u 6 := (L.tile d).central_paths dd r (Or.inr (Or.inr (Or.inl rfl)))
+    exact no8 (L.two_lift (a:=2) (b:=6) w w' left right (by decide))
+  have distinct := numbering.injective.ne uv
+  constructor
+  · intro hu;exact impossible (.inr ⟨hu,fun hv => distinct (hv.trans hu.symm)⟩)
+  · intro hv;exact impossible (.inl ⟨hv,fun hu => distinct (hv.trans hu.symm)⟩)
+
+include no4
+
+theorem Mask.pent_exit_allowed (M : Mask L) {q : Q} (p : (L.tile q).isPent) (j : Fin 5)
+    (keep : ¬M.deleted (q,j)) : M.allowed (q,j) := by
+  refine ⟨keep,?_⟩
+  let z := L.mate (q,j)
+  have back : L.dest z.1 z.2=q := congrArg Prod.fst (L.mate_involutive cubic (q,j))
+  rintro ⟨pent,k,r,ne,eq,_,_,_⟩
+  change z.2≠k at ne
+  exact ne (L.same_pent_dest cubic no4 no8 pent (by change (L.tile (L.dest z.1 z.2)).isPent;rw [back];exact p) eq)
+
+/-- On a double link whose first port is restricted, the other is always permitted. -/
+theorem Mask.partner (M : Mask L) {q : Q} {i j : Fin 5}
+    (p : (L.tile q).isPent) (ne : i≠j) (same : L.dest q i=L.dest q j)
+    (bad : M.bad (q,i)) : ¬M.bad (q,j) := by
+  obtain ⟨_,k,r,ik,eq,_,mr,ar⟩ := bad
+  rintro ⟨_,h,s,jh,eq',_,ms,as'⟩
+  have wi := L.dest_wire (L.pent_cross cubic no4 p i)
+  have wj := L.dest_wire (L.pent_cross cubic no4 p j)
+  rw [←same] at wj
+  have adj := double_adj L cubic no8 p wi wj ne
+  obtain rfl := M.unique q r s mr ms
+  exact (parallel_pair i j r adj).elim (fun n => n ar) (fun n => n as')
+
+theorem Mask.pent_continue (M : Mask L) {q : Q} (p : (L.tile q).isPent) (i : Fin 5)
+    (good : ¬M.bad (q,i)) (far : Bool) :
+    ∃ j, M.allowed (q,j) ∧ j≠i ∧ pentKind i j=pentTurn far ∧ L.dest q j≠L.dest q i := by
+  classical
+  obtain ⟨j,k,ij,ik,jk,hj,hk⟩ := choices i far
+  have wi := L.dest_wire (L.pent_cross cubic no4 p i)
+  have no_two_back (ja : L.dest q j=L.dest q i) (ka : L.dest q k=L.dest q i) : False := by
+    have wj := L.dest_wire (L.pent_cross cubic no4 p j)
+    have wk := L.dest_wire (L.pent_cross cubic no4 p k)
+    rw [ja] at wj;rw [ka] at wk
+    exact L.no_triple cubic no8 p wi wj wk ij ik jk
+  have mixed (u r : Fin 5) (iu : i≠u) (ku : pentKind i u=pentTurn far) (kr : pentKind i r=pentTurn far)
+      (back : L.dest q u=L.dest q i) (removed : M.deleted (q,r)) : False := by
+    have wu := L.dest_wire (L.pent_cross cubic no4 p u)
+    rw [back] at wu
+    have adj := double_adj L cubic no8 p wi wu iu
+    exact good ⟨p,u,r,iu,back.symm,adj,removed,kr.trans (ku.symm.trans adj)⟩
+  have pick : (¬M.deleted (q,j) ∧ L.dest q j≠L.dest q i) ∨ (¬M.deleted (q,k) ∧ L.dest q k≠L.dest q i) := by
+    by_contra! h
+    by_cases dj : M.deleted (q,j)
+    · have dk := fun d => jk (M.unique _ _ _ dj d)
+      exact mixed k j ik hk hj (h.2 dk) dj
+    · have jb := h.1 dj
+      by_cases dk : M.deleted (q,k)
+      · exact mixed j k ij hj hk jb dk
+      · exact no_two_back jb (h.2 dk)
+  rcases pick with s|s
+  exacts [⟨j,M.pent_exit_allowed L cubic no4 no8 p j s.1,ij.symm,hj,s.2⟩,
+    ⟨k,M.pent_exit_allowed L cubic no4 no8 p k s.1,ik.symm,hk,s.2⟩]
+
+theorem Mask.dyad_continue (M : Mask L) {d : Q} (dd : ¬(L.tile d).isPent) (i : Fin 5) :
+    ∃ j, M.allowed (d,j) ∧ Regular (numbering i) (numbering j) ∧ L.dest d j≠d := by
+  classical
+  obtain ⟨j,reg,cross⟩ := L.dyad_turn cubic no4 dd i
+  have keep (v : Fin 5) : ¬M.deleted (d,v) := fun h => dd (M.pent _ h)
+  by_cases bad : M.bad (L.mate (d,j))
+  · let z := L.mate (d,j)
+    have back : L.dest z.1 z.2=d := congrArg Prod.fst (L.mate_involutive cubic (d,j))
+    have incoming : M.bad (z.1,z.2) := bad
+    obtain ⟨p,k,r,ne,same,_,_,_⟩ := bad
+    change (L.tile z.1).isPent at p
+    change z.2≠k at ne
+    change L.dest z.1 z.2=L.dest z.1 k at same
+    have next : L.dest z.1 k=d := same.symm.trans back
+    let v := (L.mate (z.1,k)).2
+    have w : L.Wired (z.1,z.2) (d,j) := L.wired_symm (L.wire_of_cross cross.symm)
+    have wk : L.Wired (z.1,k) (d,v) := by
+      have h := L.dest_wire (L.pent_cross cubic no4 p k)
+      rwa [next] at h
+    have ends := double_peripheral L cubic no8 p dd w wk ne
+    have mid : numbering i=none := reg.elim And.left (fun h => (ends.1 h.1).elim)
+    have pair := L.mate_of_wire cubic (L.wired_symm wk)
+    have good : ¬M.bad (z.1,k) := M.partner L cubic no4 no8 p ne same incoming
+    refine ⟨v,⟨keep _,by rwa [pair]⟩,.inl ⟨mid,ends.2⟩,?_⟩
+    change (L.mate (d,v)).1≠d
+    rw [pair];exact wk.1
+  · exact ⟨j,⟨keep j,bad⟩,reg,cross⟩
+
+theorem Mask.local_rule [Nonempty Q] (M : Mask L) : Nonempty (LocalRule L M.allowed) := by
+  classical
+  have initial : ∃ z,M.allowed z ∧ L.dest z.1 z.2≠z.1 := by
+    let q := Classical.arbitrary Q
+    by_cases p : (L.tile q).isPent
+    · have free : ∃ i,¬M.deleted (q,i) := by
+        by_cases m : M.deleted (q,0)
+        · exact ⟨1,fun n => (by decide : (0 : Fin 5)≠1) (M.unique _ _ _ m n)⟩
+        · exact ⟨0,m⟩
+      obtain ⟨i,hi⟩ := free
+      exact ⟨(q,i),M.pent_exit_allowed L cubic no4 no8 p _ hi,L.pent_cross cubic no4 p i⟩
+    · obtain ⟨j,ok,_,wire⟩ := M.dyad_continue L cubic no4 no8 p 0
+      exact ⟨(q,j),ok,wire⟩
+  obtain ⟨z,valid,out⟩ := initial
+  refine ⟨⟨z,valid,out,?_⟩⟩
+  intro prev ok _ far
+  let e := L.mate prev
+  have back : L.dest e.1 e.2=prev.1 := congrArg Prod.fst (L.mate_involutive cubic prev)
+  by_cases p : (L.tile e.1).isPent
+  · obtain ⟨j,aj,ne,kind,avoid⟩ := M.pent_continue L cubic no4 no8 p e.2 ok.2 far
+    exact ⟨j,aj,ne,L.pent_cross cubic no4 p j,fun n => (n p).elim,fun _ => ⟨kind,back ▸ avoid⟩⟩
+  · obtain ⟨j,aj,reg,out⟩ := M.dyad_continue L cubic no4 no8 p e.2
+    have ne : j≠e.2 := by rintro rfl;rcases reg with ⟨a,b⟩|⟨a,b⟩ <;> exact b a
+    exact ⟨j,aj,ne,out,fun _ => reg,fun yes => (p yes).elim⟩
+
+end
+
+def Exceptional (W : Passage L) := W.pattern 0 2 1 ∨ W.pattern 4 0 1 ∨ W.pattern 3 0 0 ∨ W.pattern 4 1 0
+
+/-- A transversal with at most one deleted outgoing wire per pentagon is sufficient. -/
+theorem Mask.forces [Finite Q] [Nonempty Q] [Fintype V] [DecidableRel G.Adj]
+    (M : Mask L) (cubic : ∀ x,G.degree x=3)
+    (hits : ∀ W : Passage L,Exceptional W → ∃ i,M.deleted (W.q i,W.ex' i)) :
+    ∃ k : ℕ,2 ≤ k ∧ cycleGraph (2^k) ⊑ G := by
+  by_contra avoid
+  have no4 : ¬cycleGraph 4 ⊑ G := fun h => avoid ⟨2,by decide,h⟩
+  have no8 : ¬cycleGraph 8 ⊑ G := fun h => avoid ⟨3,by decide,h⟩
+  obtain ⟨rule⟩ := M.local_rule L cubic no4 no8
+  obtain ⟨W,pat,valid⟩ := rule.forces cubic avoid
+  obtain ⟨i,removed⟩ := hits W pat
+  exact (valid i).1 removed
+
+end Erdos64PentagonMatching
+
+
+namespace Erdos64CrownOverlap
+open SimpleGraph Function Erdos64MixedNetwork Erdos64MixedRings Erdos64MixedSpectrum Erdos64ResetWalk
+
+/-- Three numerical tests for the complementary arcs. -/
+theorem pure_six {a b : ℕ} (n : a+b=6) (few : b≤4) (someB : b≠0) : Attain a b 0 16 :=
+  realize (by unfold Fits lo hi;omega)
+
+theorem pure_eight {a b : ℕ} (n : a+b=8) (few : b≤4) : Attain a b 0 16 ∨ Attain a b 0 32 := by
+  have h : Fits a b 0 16 ∨ Fits a b 0 32 := by unfold Fits lo hi;omega
+  exact h.imp realize realize
+
+theorem odd_mixed {a b : ℕ} (n : a+b=3 ∨ a+b=5 ∨ a+b=7) (few : b≤3) :
+    Attain a b 1 16 ∨ Attain a b 1 32 := by
+  have h : Fits a b 1 16 ∨ Fits a b 1 32 := by unfold Fits lo hi;omega
+  exact h.imp realize realize
+
+/-- With a nonempty overlap at two or more pentagons, one of the two ways
+to join the ends through the pure crown has an odd number of pentagons. -/
+theorem two_arc_sizes {s r : ℕ} (gap : 1 ≤ s ∧ s ≤ 3) (arc : 1 ≤ r ∧ r ≤ 4) :
+    let p := 4-s+r
+    let q := 4-s+(5-r)
+    (p=3 ∨ p=5 ∨ p=7) ∨ (q=3 ∨ q=5 ∨ q=7) := by dsimp;omega
+
+/-- Outside a single shared ordinary-ordinary or distinguished-distinguished pentagon,
+the physical junction contributes the indicated four or five vertices. -/
+theorem ordinary_junction : Attain 6 2 0 (32-5) := ⟨3,by decide,0,by decide,rfl⟩
+theorem distinguished_junction : Attain 8 0 0 (32-4) := ⟨4,by decide,0,by decide,rfl⟩
+theorem mixed_ordinary_junction : Attain 6 1 1 (32-5) := ⟨3,by decide,0,by decide,rfl⟩
+theorem triangle_with_two_crowns (d b : ℕ) (sum : d+b=2) : Attain 7 b d (32-10) :=
+  ⟨0,by omega,2,by omega,by unfold lo;omega⟩
+
+/-- Five adjacent quotient pieces, with index zero reserved for the distinguished turn. -/
+structure Crown {P : Type*} (J : SimpleGraph P) where
+  q : Fin 5 ↪ P
+  next : ∀ i,J.Adj (q i) (q (i+1))
+
+abbrev SquareFree {P : Type*} (J : SimpleGraph P) :=
+  ∀ ⦃x y u v⦄, x≠y → J.Adj x u → J.Adj y u → J.Adj x v → J.Adj y v → u=v
+
+namespace Crown
+variable {P : Type*} {J : SimpleGraph P} (C : Crown J)
+
+private theorem ne_offset (i a b : Fin 5) (h : a≠b) : i+a≠i+b :=
+  fun eq => h (add_left_cancel eq)
+
+/-- Every quotient five-cycle is induced in a square-free graph. -/
+theorem no_chord (sq : SquareFree J) (i : Fin 5) : ¬J.Adj (C.q i) (C.q (i+2)) := by
+  intro chord
+  have e23 : J.Adj (C.q (i+2)) (C.q (i+3)) := by simpa only [add_assoc,show (1:Fin 5)+1=2 by decide,show (2:Fin 5)+1=3 by decide,show (3:Fin 5)+1=4 by decide] using C.next (i+2)
+  have e34 : J.Adj (C.q (i+3)) (C.q (i+4)) := by simpa only [add_assoc,show (1:Fin 5)+1=2 by decide,show (2:Fin 5)+1=3 by decide,show (3:Fin 5)+1=4 by decide] using C.next (i+3)
+  have e40 : J.Adj (C.q i) (C.q (i+4)) := by simpa [add_assoc] using (C.next (i+4)).symm
+  have ne : C.q i ≠ C.q (i+3) := C.q.injective.ne (by intro h;exact (by decide : (0 : Fin 5)≠3) (add_left_cancel (show i+0=i+3 by rw [add_zero];exact h)))
+  exact C.q.injective.ne (ne_offset i 2 4 (by decide)) (sq ne chord e23.symm e40 e34)
+
+private theorem offsets (i j : Fin 5) : j=i ∨ j=i+1 ∨ j=i+2 ∨ j=i+3 ∨ j=i+4 := by
+  have eq : j=i+(j-i) := by abel
+  generalize h : j-i=k at eq
+  fin_cases k <;> simp_all
+
+/-- In a five-cycle, every two distinct nonadjacent vertices have a common
+neighbor on the cycle. Its uniqueness comes from the ambient square-free graph. -/
+theorem middle {x y : P} (hx : x∈Set.range C.q) (hy : y∈Set.range C.q)
+    (diff : x≠y) (far : ¬J.Adj x y) : ∃ z∈Set.range C.q,J.Adj x z ∧ J.Adj y z := by
+  obtain ⟨i,rfl⟩ := hx
+  obtain ⟨j,rfl⟩ := hy
+  rcases offsets i j with rfl|rfl|rfl|rfl|rfl
+  · exact (diff rfl).elim
+  · exact (far (C.next i)).elim
+  · exact ⟨_,⟨i+1,rfl⟩,C.next i,by simpa only [add_assoc,show (1:Fin 5)+1=2 by decide,show (2:Fin 5)+1=3 by decide,show (3:Fin 5)+1=4 by decide] using (C.next (i+1)).symm⟩
+  · exact ⟨_,⟨i+4,rfl⟩,by simpa [add_assoc] using (C.next (i+4)).symm,by simpa only [add_assoc,show (1:Fin 5)+1=2 by decide,show (2:Fin 5)+1=3 by decide,show (3:Fin 5)+1=4 by decide] using C.next (i+3)⟩
+  · exact (far (by simpa [add_assoc] using (C.next (i+4)).symm)).elim
+
+theorem shared_middle (D : Crown J) (sq : SquareFree J) (i : Fin 5)
+    (hi : C.q i∈Set.range D.q) (hj : C.q (i+2)∈Set.range D.q) : C.q (i+1)∈Set.range D.q := by
+  have diff : C.q i≠C.q (i+2) := C.q.injective.ne (by intro h;exact (by decide : (0 : Fin 5)≠2) (add_left_cancel (show i+0=i+2 by rw [add_zero];exact h)))
+  obtain ⟨v,hv,a,b⟩ := D.middle hi hj diff (C.no_chord sq i)
+  have eq := sq diff (C.next i) (by simpa only [add_assoc,show (1:Fin 5)+1=2 by decide,show (2:Fin 5)+1=3 by decide,show (3:Fin 5)+1=4 by decide] using (C.next (i+1)).symm) a b
+  exact eq.symm ▸ hv
+
+/-- If one vertex is absent, the intersection is contained in three consecutive vertices.
+The middle is forced whenever the two ends occur. -/
+theorem common_arc (D : Crown J) (sq : SquareFree J) {i : Fin 5}
+    (missing : C.q i∉Set.range D.q) :
+    ∃ t : Fin 5, (∀ j,C.q j∈Set.range D.q → j=t ∨ j=t+1 ∨ j=t+2) ∧
+      (C.q t∈Set.range D.q → C.q (t+2)∈Set.range D.q → C.q (t+1)∈Set.range D.q) := by
+  have gap : ¬(C.q (i+4)∈Set.range D.q ∧ C.q (i+1)∈Set.range D.q) := by
+    intro h
+    have right : C.q (i+4+2)∈Set.range D.q := by
+      simpa only [add_assoc,show (4:Fin 5)+2=1 by decide] using h.2
+    have fill := C.shared_middle D sq (i+4) h.1 right
+    exact missing (by simpa [add_assoc] using fill)
+  by_cases fourth : C.q (i+4)∈Set.range D.q
+  · refine ⟨i+2,?_,C.shared_middle D sq _⟩
+    intro j hj
+    rcases offsets i j with rfl|rfl|rfl|rfl|rfl
+    · exact (missing hj).elim
+    · exact (gap ⟨fourth,hj⟩).elim
+    · exact .inl rfl
+    · exact .inr (.inl (by rw [add_assoc,show (2:Fin 5)+1=3 by decide]))
+    · exact .inr (.inr (by rw [add_assoc,show (2:Fin 5)+2=4 by decide]))
+  · refine ⟨i+1,?_,C.shared_middle D sq _⟩
+    intro j hj
+    rcases offsets i j with rfl|rfl|rfl|rfl|rfl
+    · exact (missing hj).elim
+    · exact .inl rfl
+    · exact .inr (.inl (by rw [add_assoc,show (1:Fin 5)+1=2 by decide]))
+    · exact .inr (.inr (by rw [add_assoc,show (1:Fin 5)+2=3 by decide]))
+    · exact (fourth hj).elim
+
+def opposite : Set P := {C.q 2,C.q 3}
+
+theorem opposite_far (sq : SquareFree J) {x : P} (hx : x∈C.opposite) :
+    x≠C.q 0 ∧ ¬J.Adj (C.q 0) x := by
+  rcases (show x=C.q 2 ∨ x=C.q 3 from hx) with rfl|rfl
+  · exact ⟨C.q.injective.ne (by decide),by simpa using C.no_chord sq 0⟩
+  · refine ⟨C.q.injective.ne (by decide),?_⟩
+    intro h
+    exact C.no_chord sq 3 (by simpa only [show (3:Fin 5)+2=0 by decide] using h.symm)
+
+/-- The intersection of two separate crowns is contained in their distinguished
+vertices, possibly together with the common midpoint adjacent to both. -/
+def Separated (D : Crown J) := ∀ x, x∈Set.range C.q → x∈Set.range D.q →
+  x=C.q 0 ∨ x=D.q 0 ∨ (J.Adj (C.q 0) x ∧ J.Adj (D.q 0) x)
+
+theorem opposite_disjoint (D : Crown J) (sq : SquareFree J) (h : C.Separated D) :
+    Disjoint C.opposite D.opposite := by
+  apply Set.disjoint_left.mpr
+  intro x c d
+  have mem (A : Crown J) (u : x∈A.opposite) : x∈Set.range A.q := by
+    rcases (show x=A.q 2 ∨ x=A.q 3 from u) with rfl|rfl
+    exacts [⟨2,rfl⟩,⟨3,rfl⟩]
+  have hc := C.opposite_far sq c
+  have hd := D.opposite_far sq d
+  exact (h x (mem C c) (mem D d)).elim hc.1 (fun e => e.elim hd.1 (fun f => hc.2 f.1))
+
+end Crown
+end Erdos64CrownOverlap
+
+
+/- Reconnecting paths at a shared pentagon in the original graph. -/
+namespace Erdos64SingleSplice
+open SimpleGraph Finset Erdos64MixedRings
+variable {V : Type*} {G : SimpleGraph V}
+
+def Outside (G : SimpleGraph V) (S : Set V) (a b : V) (n : ℕ) :=
+  ∃ u v, G.Adj a u ∧ InPiece G S u v n ∧ G.Adj v b
+
+theorem reverse_path {S : Set V} {a b : V} {n : ℕ} (p : InPiece G S a b n) : InPiece G S b a n := by
+  obtain ⟨l,len,nodup,chain,first,last,inside⟩ := p
+  exact ⟨l.reverse,by simpa using len,List.nodup_reverse.mpr nodup,
+    List.isChain_reverse.mpr (chain.imp (fun _ _ e => e.symm)),by simpa using last,by simpa using first,
+    fun x h => inside x (by simpa using h)⟩
+
+theorem Outside.symm {S : Set V} {a b : V} {n : ℕ} (p : Outside G S a b n) : Outside G S b a n := by
+  obtain ⟨u,v,e,q,f⟩ := p
+  exact ⟨v,u,f.symm,reverse_path q,e.symm⟩
+
+/-- The two exterior arcs are joined by two vertex-disjoint paths in the junction.
+Lengths count vertices; every connecting wire runs from one block to the next. -/
+theorem splice {S T J K : Set V} {a b c d : V} {n r s t : ℕ}
+    (ac : Outside G S a b n) (bd : Outside G T c d r)
+    (first : InPiece G J b c s) (last : InPiece G K d a t)
+    (st : Disjoint S T) (sj : Disjoint S J) (sk : Disjoint S K)
+    (tj : Disjoint T J) (tk : Disjoint T K) (jk : Disjoint J K)
+    (size : 3 ≤ n+r+s+t) : cycleGraph (n+r+s+t) ⊑ G := by
+  classical
+  obtain ⟨u,v,au,body,vb⟩ := ac
+  obtain ⟨w,x,cw,body',xd⟩ := bd
+  let blocks : Fin 4 → Set V := ![S,J,T,K]
+  let en : Fin 4 → V := ![u,b,w,d]
+  let ex' : Fin 4 → V := ![v,c,x,a]
+  let ring : Ring G 4 := {
+    piece := blocks, entry := en, exit := ex'
+    apart := by
+      intro i j ne
+      fin_cases i <;> fin_cases j
+      all_goals first
+        | exact (ne rfl).elim
+        | exact st
+        | exact st.symm
+        | exact sj
+        | exact sj.symm
+        | exact sk
+        | exact sk.symm
+        | exact tj
+        | exact tj.symm
+        | exact tk
+        | exact tk.symm
+        | exact jk
+        | exact jk.symm
+    link := by intro i;fin_cases i;exacts [vb,cw,xd,au] }
+  apply ring.lift ![n,s,r,t] _ _ size
+  · intro i;fin_cases i;exacts [body,first,body',last]
+  · simp [Fin.sum_univ_succ];omega
+
+private theorem path_two {x y : V} (w : G.Adj x y) : InPiece G {x,y} x y 2 := by
+  refine ⟨[x,y],rfl,by simp [w.ne],by simp [w],rfl,rfl,?_⟩
+  simp
+
+private theorem path_three {x y z : V} (xy : G.Adj x y) (yz : G.Adj y z) (xz : x≠z) :
+    InPiece G {x,y,z} x z 3 := by
+  refine ⟨[x,y,z],rfl,by simp [xy.ne,yz.ne,xz],by simp [xy,yz],rfl,rfl,?_⟩
+  simp
+
+/-- In cyclic order a,b,c,d,e, the exterior paths run from a to b and c to d.
+Replacing the original adjacent pairs by b--c and d--e--a contributes five. -/
+theorem adjacent_cross {S T : Set V} (f : Fin 5 ↪ V) (edge : ∀ i,G.Adj (f i) (f (i+1)))
+    {n r : ℕ} (p : Outside G S (f 0) (f 1) n) (q : Outside G T (f 2) (f 3) r)
+    (st : Disjoint S T) (sf : Disjoint S (Set.range f)) (tf : Disjoint T (Set.range f)) :
+    cycleGraph (n+r+5) ⊑ G := by
+  let J : Set V := {f 1,f 2}
+  let K : Set V := {f 3,f 4,f 0}
+  have subJ : J⊆Set.range f := by rintro x (rfl|rfl);exacts [⟨1,rfl⟩,⟨2,rfl⟩]
+  have subK : K⊆Set.range f := by rintro x (rfl|rfl|rfl);exacts [⟨3,rfl⟩,⟨4,rfl⟩,⟨0,rfl⟩]
+  have apart : Disjoint J K := by
+    apply Set.disjoint_left.mpr
+    rintro x (rfl|rfl) (h|h|h) <;> have e := f.injective h <;> revert e <;> decide
+  have short : InPiece G J (f 1) (f 2) 2 := path_two (edge 1)
+  have long : InPiece G K (f 3) (f 0) 3 :=
+    path_three (edge 3) (edge 4) (f.injective.ne (by decide))
+  exact splice (s:=2) (t:=3) p q short long st (sf.mono_right subJ) (sf.mono_right subK)
+    (tf.mono_right subJ) (tf.mono_right subK) apart (by omega)
+
+/-- Alternating exterior pairs a--c and b--d can be joined by the two edges
+a--b and c--d, contributing four vertices at the pentagon. -/
+theorem alternating_cross {S T : Set V} (f : Fin 5 ↪ V) (edge : ∀ i,G.Adj (f i) (f (i+1)))
+    {n r : ℕ} (p : Outside G S (f 0) (f 2) n) (q : Outside G T (f 1) (f 3) r)
+    (st : Disjoint S T) (sf : Disjoint S (Set.range f)) (tf : Disjoint T (Set.range f)) :
+    cycleGraph (n+r+4) ⊑ G := by
+  let J : Set V := {f 2,f 3}
+  let K : Set V := {f 1,f 0}
+  have subJ : J⊆Set.range f := by rintro x (rfl|rfl);exacts [⟨2,rfl⟩,⟨3,rfl⟩]
+  have subK : K⊆Set.range f := by rintro x (rfl|rfl);exacts [⟨1,rfl⟩,⟨0,rfl⟩]
+  have apart : Disjoint J K := by
+    apply Set.disjoint_left.mpr
+    rintro x (rfl|rfl) (h|h) <;> have e := f.injective h <;> revert e <;> decide
+  exact splice (s:=2) (t:=2) p q.symm (path_two (edge 2)) (path_two (edge 0).symm) st
+    (sf.mono_right subJ) (sf.mono_right subK) (tf.mono_right subJ) (tf.mono_right subK) apart (by omega)
+
+end Erdos64SingleSplice
+
+
+/- Remove one piece from a ring, retaining the actual two wires at the cut. -/
+namespace Erdos64SingleSplice
+open SimpleGraph Finset Erdos64MixedRings Erdos64MixedNetwork Erdos64ResetWalk Erdos64MixedSpectrum
+variable {V Q : Type*} {G : SimpleGraph V} {L : Layout Q G}
+
+/-- Concatenate disjoint path blocks in linear order. Only the first and last
+specified vertices remain as the endpoints. -/
+theorem path_blocks {n : ℕ} [NeZero n] (A : Fin n → Set V) (entry ex' : Fin n → V) (f : Fin n → ℕ)
+    (paths : ∀ i,InPiece G (A i) (entry i) (ex' i) (f i))
+    (apart : ∀ i j,i≠j → Disjoint (A i) (A j))
+    (link : ∀ (i : Fin n), i.val+1<n → G.Adj (ex' i) (entry (i+1))) :
+    InPiece G (⋃ i,A i) (entry 0) (ex' ⟨n-1,by have := NeZero.pos n;omega⟩) (∑ i,f i) := by
+  classical
+  choose l len nd edges first last inside using paths
+  have pos := NeZero.pos n
+  have nz : n≠0 := NeZero.ne n
+  have live (i) : l i≠[] := by intro eq;have h := first i;simp [eq] at h
+  let ls := List.ofFn l
+  have nonempty : ls≠[] := by simp [ls,nz]
+  have good : []∉ls := by simpa [ls,List.mem_ofFn] using (show ∀ i,¬l i=[] from live)
+  have h (j) : (l j).head (live j)=entry j := by
+    simpa only [List.head?_eq_some_head (live j),Option.some.injEq] using first j
+  have t (j) : (l j).getLast (live j)=ex' j := by
+    simpa only [List.getLast?_eq_some_getLast (live j),Option.some.injEq] using last j
+  let tail : Fin n := ⟨n-1,by omega⟩
+  have he : ls.head nonempty=l 0 := by simp [ls,List.head_eq_getElem]
+  have te : ls.getLast nonempty=l tail := by simp [ls,List.getLast_eq_getElem,tail]
+  have flat : ls.flatten≠[] := by
+    intro eq
+    have allNil := List.flatten_eq_nil_iff.mp eq
+    have mem : l 0∈ls := by exact List.mem_ofFn.mpr ⟨_,rfl⟩
+    exact live 0 (allNil _ mem)
+  refine ⟨ls.flatten,?_,?_,?_,?_,?_,?_⟩
+  · simp [ls,List.length_flatten,List.sum_ofFn,Function.comp_def,len]
+  · apply List.nodup_flatten.mpr
+    refine ⟨by simpa [ls,List.mem_ofFn] using nd,List.pairwise_ofFn.mpr ?_⟩
+    intro i j lt v vi vj
+    exact Set.disjoint_left.mp (apart i j (ne_of_lt lt)) (inside i v vi) (inside j v vj)
+  · apply (List.isChain_flatten good).mpr
+    refine ⟨by simpa [ls,List.mem_ofFn] using edges,List.isChain_ofFn.mpr ?_⟩
+    intro i hi x hx y hy
+    let a : Fin n := ⟨i,by omega⟩
+    let b : Fin n := ⟨i+1,hi⟩
+    have eq : a+1=b := Fin.ext (by simp [a,b,Fin.val_add,Nat.mod_eq_of_lt hi,Nat.mod_eq_of_lt (show 1<n by omega)])
+    change x∈(l a).getLast? at hx
+    change y∈(l b).head? at hy
+    simp only [List.getLast?_eq_some_getLast (live a),Option.mem_some_iff] at hx
+    simp only [List.head?_eq_some_head (live b),Option.mem_some_iff] at hy
+    subst x;subst y;rw [t,h]
+    simpa [eq] using link a hi
+  · rw [List.head?_eq_some_head flat,List.head_flatten_eq_head_head flat (he ▸ live 0)]
+    simpa only [he] using congrArg some (h 0)
+  · rw [List.getLast?_eq_some_getLast flat,List.getLast_flatten_eq_getLast_getLast flat (te ▸ live tail)]
+    simpa only [te] using congrArg some (t tail)
+  · intro v hv
+    obtain ⟨b,bl,vb⟩ := List.mem_flatten.mp hv
+    obtain ⟨i,rfl⟩ := List.mem_ofFn.mp bl
+    exact Set.mem_iUnion.mpr ⟨i,inside i v vb⟩
+
+def exterior (W : Passage L) : Set V := ⋃ i : Fin W.m, (L.tile (W.q i.succ)).carrier
+
+/-- The tail turn spectrum is realized outside the distinguished tile, with
+external wires meeting precisely its exit and its entry. -/
+theorem cut (W : Passage L) (hm : 1≤W.m) (n : ℕ)
+    (attain : Attain (count (fun i : Fin W.m => W.turn i.succ) .adjacent)
+      (count (fun i : Fin W.m => W.turn i.succ) .distant)
+      (count (fun i : Fin W.m => W.turn i.succ) .central) n) :
+    Outside G (exterior W) ((L.tile (W.q 0)).point (W.ex' 0)) ((L.tile (W.q 0)).point (W.en 0)) n := by
+  classical
+  let _ : NeZero W.m := ⟨by omega⟩
+  obtain ⟨f,local',sum⟩ := weights (fun i : Fin W.m => W.turn i.succ) attain
+  let A (i : Fin W.m) := (L.tile (W.q i.succ)).carrier
+  let a (i : Fin W.m) := (L.tile (W.q i.succ)).point (W.en i.succ)
+  let b (i : Fin W.m) := (L.tile (W.q i.succ)).point (W.ex' i.succ)
+  have paths (i) : InPiece G (A i) (a i) (b i) (f i) :=
+    (L.tile (W.q i.succ)).turn_path (W.ne _) (W.regular _) (local' i)
+  have apart (i j : Fin W.m) (ne : i≠j) : Disjoint (A i) (A j) :=
+    L.apart _ _ (W.q.injective.ne (Fin.succ_injective W.m |>.ne ne))
+  have link (i : Fin W.m) (next : i.val+1<W.m) : G.Adj (b i) (a (i+1)) := by
+    have eq : i.succ+1=(i+1).succ := by
+      apply Fin.ext
+      have small : i.val+1+1<W.m+1 := by omega
+      simp [Fin.val_add,Fin.val_succ,Nat.mod_eq_of_lt next,Nat.mod_eq_of_lt small,
+        Nat.mod_eq_of_lt (show 1<W.m by omega),Nat.mod_eq_of_lt (show 1<W.m+1 by omega)]
+    have w := (W.wire i.succ).2
+    rw [eq] at w
+    exact w
+  let tail : Fin W.m := ⟨W.m-1,by omega⟩
+  have one : (0 : Fin (W.m+1))+1=(0 : Fin W.m).succ := by
+    apply Fin.ext;simp [Nat.mod_eq_of_lt (show 1<W.m+1 by omega)]
+  have wrap : tail.succ+1=0 := by
+    apply Fin.ext
+    simp [tail,Fin.val_add,show W.m-1+1=W.m by omega,
+      Nat.mod_eq_of_lt (show 1<W.m+1 by omega)]
+  have first := (W.wire 0).2
+  have last := (W.wire tail.succ).2
+  rw [one] at first;rw [wrap] at last
+  exact ⟨a 0,b tail,first,sum ▸ path_blocks A a b f paths apart link,last⟩
+
+end Erdos64SingleSplice
+
+
+/- A single shared ordinary pentagon can be spliced for any labeling or orientation. -/
+
+
+/- A single shared ordinary pentagon can be spliced for any labeling or orientation. -/
+namespace Erdos64SingleSplice
+open SimpleGraph Function Erdos64MixedSpectrum Erdos64MixedPieces Erdos64MixedRings Erdos64MixedNetwork Erdos64ResetWalk
+variable {Q V : Type*} {G : SimpleGraph V} {L : Layout Q G}
+
+def SamePair {X : Type*} (a b x y : X) := a=x ∧ b=y ∨ a=y ∧ b=x
+
+private theorem shift3 (a x : Fin 5) (p : x≠a) (q : x≠a+1) :
+    x=a+2 ∨ x=a+3 ∨ x=a+4 := by
+  have e : x=a+(x-a) := by abel
+  generalize h : x-a=k at e
+  fin_cases k <;> simp_all
+
+/-- In the four vertices left by omitting one point of a pentagon there is a
+unique perfect matching of adjacent ports. Normalize the first pair to a,a+1. -/
+private theorem other_edge (a k l : Fin 5) (ak : k≠a) (al : l≠a) (bk : k≠a+1) (bl : l≠a+1)
+    (kl : k≠l) (near : pentKind k l=.adjacent) :
+    SamePair k l (a+2) (a+3) ∨ SamePair k l (a+3) (a+4) := by
+  rcases shift3 a k ak bk with rfl|rfl|rfl <;> rcases shift3 a l al bl with rfl|rfl|rfl <;>
+    simp_all [SamePair,pentKind,add_sub_add_left_eq_sub]
+
+private def frame (a : Fin 5) (forward : Bool) : Fin 5 ↪ Fin 5 where
+  toFun i := if forward then a+i else a-i
+  inj' := by cases forward <;> intro x y h <;> simp_all
+
+private theorem frame_step (f : Fin 5 ↪ V) (edge : ∀ i,G.Adj (f i) (f (i+1)))
+    (a : Fin 5) (fw : Bool) (i : Fin 5) :
+    G.Adj ((frame a fw).trans f i) ((frame a fw).trans f (i+1)) := by
+  cases fw
+  · change G.Adj (f (a-i)) (f (a-(i+1)))
+    have h := (edge (a-(i+1))).symm
+    rwa [show a-(i+1)+1=a-i by abel] at h
+  · change G.Adj (f (a+i)) (f (a+(i+1)))
+    simpa [add_assoc] using edge (a+i)
+
+private theorem Outside.ordered {S : Set V} (f : Fin 5 ↪ V) {a b u v : Fin 5} {n : ℕ}
+    (p : Outside G S (f a) (f b) n) (same : SamePair a b u v) : Outside G S (f u) (f v) n := by
+  rcases same with ⟨rfl,rfl⟩|⟨rfl,rfl⟩
+  exacts [p,p.symm]
+
+private theorem ordered_cross {S T : Set V} (f : Fin 5 ↪ V) (edges : ∀ i,G.Adj (f i) (f (i+1)))
+    (a k l : Fin 5) (ak : k≠a) (al : l≠a) (bk : k≠a+1) (bl : l≠a+1)
+    (kl : k≠l) (near : pentKind k l=.adjacent) {n r : ℕ}
+    (p : Outside G S (f a) (f (a+1)) n) (q : Outside G T (f k) (f l) r)
+    (st : Disjoint S T) (sf : Disjoint S (Set.range f)) (tf : Disjoint T (Set.range f)) :
+    cycleGraph (n+r+5) ⊑ G := by
+  have restrict {U : Set V} (dis : Disjoint U (Set.range f)) (e : Fin 5 ↪ Fin 5) :
+      Disjoint U (Set.range (e.trans f)) := dis.mono_right (by rintro x ⟨i,rfl⟩;exact ⟨_,rfl⟩)
+  rcases other_edge a k l ak al bk bl kl near with h|h
+  · let e := frame a true
+    have op : Outside G S ((e.trans f) 0) ((e.trans f) 1) n := by simpa [e,frame] using p
+    exact adjacent_cross (e.trans f) (frame_step f edges _ _) op (q.ordered f h) st (restrict sf e) (restrict tf e)
+  · let e := frame (a+1) false
+    have op : Outside G S ((e.trans f) 0) ((e.trans f) 1) n := by simpa [e,frame] using p.symm
+    have oq := (q.ordered f h).symm
+    have left : a+1-2=a+4 := by
+      calc a+1-2=a+((1:Fin 5)-2) := by abel
+           _ = _ := congrArg (fun t : Fin 5 => a+t) (by decide : (1:Fin 5)-2=4)
+    have right : a+1-3=a+3 := by
+      calc a+1-3=a+((1:Fin 5)-3) := by abel
+           _ = _ := congrArg (fun t : Fin 5 => a+t) (by decide : (1:Fin 5)-3=3)
+    have ok : Outside G T ((e.trans f) 2) ((e.trans f) 3) r := by simpa [e,frame,left,right] using oq
+    exact adjacent_cross (e.trans f) (frame_step f edges _ _) op ok st (restrict sf e) (restrict tf e)
+
+/-- The ordinary-ordinary splice increases the exterior vertex count by precisely five. -/
+theorem ordinary_cross {S T : Set V} (f : Fin 5 ↪ V) (edges : ∀ i,G.Adj (f i) (f (i+1)))
+    {a b k l : Fin 5} (ab : pentKind a b=.adjacent) (kl : pentKind k l=.adjacent) (ne : k≠l)
+    (ka : k≠a) (kb : k≠b) (la : l≠a) (lb : l≠b) {n r : ℕ}
+    (p : Outside G S (f a) (f b) n) (q : Outside G T (f k) (f l) r)
+    (st : Disjoint S T) (sf : Disjoint S (Set.range f)) (tf : Disjoint T (Set.range f)) :
+    cycleGraph (n+r+5) ⊑ G := by
+  have d : b-a=1 ∨ b-a=4 := by by_contra no;simp [pentKind,no] at ab
+  rcases d with d|d
+  · have eq : b=a+1 := by simpa [add_comm] using sub_eq_iff_eq_add.mp d
+    subst b;exact ordered_cross f edges a k l ka la kb lb ne kl p q st sf tf
+  · have eq : a=b+1 := by
+      calc a=b-(b-a) := by abel
+           _ = b+1 := by rw [d,sub_eq_add_neg,show -(4:Fin 5)=1 by decide]
+    subst a;exact ordered_cross f edges b k l kb lb ka la ne kl p.symm q st sf tf
+
+private theorem exterior_apart (W Z : Passage L) (disjoint : ∀ (i : Fin W.m) (j : Fin Z.m), W.q i.succ≠Z.q j.succ) :
+    Disjoint (exterior W) (exterior Z) := by
+  apply Set.disjoint_left.mpr
+  intro x w z
+  obtain ⟨i,wi⟩ := Set.mem_iUnion.mp w
+  obtain ⟨j,zj⟩ := Set.mem_iUnion.mp z
+  exact Set.disjoint_left.mp (L.apart _ _ (disjoint i j)) wi zj
+
+private theorem outside_gate (W : Passage L) :
+    Disjoint (exterior W) (Set.range (L.tile (W.q 0)).point) := by
+  apply Set.disjoint_left.mpr
+  rintro x wx ⟨k,rfl⟩
+  obtain ⟨i,wi⟩ := Set.mem_iUnion.mp wx
+  exact Set.disjoint_left.mp (L.apart _ _ (W.q.injective.ne (Fin.succ_ne_zero i))) wi ((L.tile (W.q 0)).mem k)
+
+private theorem neighbors [Fintype V] [DecidableRel G.Adj] (W : Passage L) (cubic : ∀ x,G.degree x=3)
+    (hm : 1≤W.m) (u : Fin 5) (side : u=W.en 0 ∨ u=W.ex' 0) :
+    ∃ i : Fin W.m, L.dest (W.q 0) u=W.q i.succ := by
+  let _ : NeZero W.m := ⟨by omega⟩
+  let tail : Fin W.m := ⟨W.m-1,by omega⟩
+  have one : (0 : Fin (W.m+1))+1=(0 : Fin W.m).succ := by
+    apply Fin.ext;simp [Nat.mod_eq_of_lt (show 1<W.m+1 by omega)]
+  have wrap : tail.succ+1=0 := by
+    apply Fin.ext;simp [tail,Fin.val_add,show W.m-1+1=W.m by omega,Nat.mod_eq_of_lt (show 1<W.m+1 by omega)]
+  rcases side with rfl|rfl
+  · have h := W.wire tail.succ
+    rw [wrap] at h
+    exact ⟨tail,congrArg Prod.fst (L.mate_of_wire cubic (L.wired_symm h))⟩
+  · have h := W.wire 0
+    rw [one] at h
+    exact ⟨0,congrArg Prod.fst (L.mate_of_wire cubic h)⟩
+
+private theorem pair_costs (W : Passage L) (five : W.pattern 4 1 0 ∨ W.pattern 4 0 1)
+    (ordinary : W.turn 0=.adjacent) :
+    let t := fun i : Fin W.m => W.turn i.succ
+    1≤W.m ∧ Attain (count t .adjacent) (count t .distant) (count t .central) 12 ∧
+      Attain (count t .adjacent) (count t .distant) (count t .central) 15 := by
+  dsimp only
+  let t := fun i : Fin W.m => W.turn i.succ
+  have decomp : W.turn=Fin.cons .adjacent t := by
+    funext i;exact Fin.cases ordinary (fun _ => rfl) i
+  have size := Erdos64MixedCount.total W.turn
+  rcases five with ⟨a,b,d⟩|⟨a,b,d⟩
+  all_goals
+    constructor
+    · omega
+    · rw [decomp,Erdos64MixedNetwork.count_cons] at a b d
+      simp only [↓reduceIte,reduceCtorEq,zero_add] at a b d
+      constructor <;> apply realize <;> change Fits (count t _) (count t _) (count t _) _
+      all_goals unfold Fits lo hi;omega
+
+/-- Cutting two passages at an ordinary shared pentagon and connecting their
+external paths through its five vertices realizes the sum of the two exterior
+costs plus five. -/
+theorem ordinary_splice_of_costs [Fintype V] [DecidableRel G.Adj]
+    (W Z : Passage L) (cubic : ∀ x,G.degree x=3) {n r : ℕ} (wm : 1≤W.m) (zm : 1≤Z.m)
+    (ow : W.turn 0=.adjacent) (oz : Z.turn 0=.adjacent)
+    (same : W.q 0=Z.q 0) (apart : ∀ (i : Fin W.m) (j : Fin Z.m), W.q i.succ≠Z.q j.succ)
+    (wn : let t := fun i : Fin W.m => W.turn i.succ
+          Attain (count t .adjacent) (count t .distant) (count t .central) n)
+    (zr : let t := fun i : Fin Z.m => Z.turn i.succ
+          Attain (count t .adjacent) (count t .distant) (count t .central) r) :
+    cycleGraph (n+r+5) ⊑ G := by
+  have p : (L.tile (W.q 0)).isPent := ((L.tile _).turn_pent _ _).mp
+    (show W.turn 0≠.central from fun h => by rw [ow] at h;cases h)
+  have pz : (L.tile (Z.q 0)).isPent := same ▸ p
+  have wa : pentKind (W.en 0) (W.ex' 0)=.adjacent := by simpa [Passage.turn,Tile.turn,p] using ow
+  have za : pentKind (Z.en 0) (Z.ex' 0)=.adjacent := by simpa [Passage.turn,Tile.turn,pz] using oz
+  have edges (i) : G.Adj ((L.tile (W.q 0)).point i) ((L.tile (W.q 0)).point (i+1)) := by
+    cases h : L.tile (W.q 0) with
+    | pent c iso => exact c.toHom.map_adj (cycleGraph_adj.mpr (.inr (by abel)))
+    | theta f e => rw [h] at p;exact p.elim
+  have diff (k u : Fin 5) (kZ : k=Z.en 0 ∨ k=Z.ex' 0) (uW : u=W.en 0 ∨ u=W.ex' 0) : k≠u := by
+    rintro rfl
+    obtain ⟨i,a⟩ := neighbors W cubic wm k uW
+    obtain ⟨j,b⟩ := neighbors Z cubic zm k kZ
+    rw [←same] at b
+    exact apart i j (a.symm.trans b)
+  have q := (cut Z zm r zr).symm
+  have tf := outside_gate Z
+  rw [←same] at q tf
+  exact ordinary_cross _ edges wa za (Z.ne 0) (diff _ _ (.inl rfl) (.inl rfl))
+    (diff _ _ (.inl rfl) (.inr rfl)) (diff _ _ (.inr rfl) (.inl rfl)) (diff _ _ (.inr rfl) (.inr rfl))
+    (cut W wm n wn).symm q (exterior_apart W Z apart) (outside_gate W) tf
+
+/-- Two exceptional five-rings sharing just their index-zero pentagon at ordinary
+turns force an actual 32-cycle, for both the pure and mixed five-ring. -/
+theorem shared_ordinary_forces_32 [Fintype V] [DecidableRel G.Adj]
+    (W Z : Passage L) (cubic : ∀ x,G.degree x=3)
+    (fw : W.pattern 4 1 0 ∨ W.pattern 4 0 1) (fz : Z.pattern 4 1 0 ∨ Z.pattern 4 0 1)
+    (ow : W.turn 0=.adjacent) (oz : Z.turn 0=.adjacent)
+    (same : W.q 0=Z.q 0) (apart : ∀ (i : Fin W.m) (j : Fin Z.m), W.q i.succ≠Z.q j.succ) : cycleGraph 32 ⊑ G := by
+  obtain ⟨wm,w12,_⟩ := pair_costs W fw ow
+  obtain ⟨zm,_,z15⟩ := pair_costs Z fz oz
+  exact ordinary_splice_of_costs W Z cubic wm zm ow oz same apart w12 z15
+
+end Erdos64SingleSplice
+
+
+/- Quotient pentagon cycles with their canonical ports and actual cycle lifts. -/
+namespace Erdos64PentagonPolygons
+open SimpleGraph Function Finset Erdos64MixedNetwork Erdos64MixedPieces Erdos64MixedRings
+open Erdos64MixedCount Erdos64ResetWalk Erdos64CrownOverlap
+
+variable {Q V : Type*} {G : SimpleGraph V} (L : Layout Q G)
+abbrev P := {q : Q // (L.tile q).isPent}
+
+noncomputable def portTo (v w : P L) : Fin 5 := by
+  classical
+  exact if h : ∃ i,L.dest v.1 i=w.1 then h.choose else 0
+
+noncomputable def turnAt (u v w : P L) := pentKind (portTo L v u) (portTo L v w)
+
+section
+variable [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+include cubic no4 no8
+
+theorem port_exact {v w : P L} {i j : Fin 5} (h : L.Wired (v.1,i) (w.1,j)) : portTo L v w=i := by
+  classical
+  have eq : L.dest v.1 i=w.1 := congrArg Prod.fst (L.mate_of_wire cubic h)
+  let yes : ∃ k,L.dest v.1 k=w.1 := ⟨i,eq⟩
+  rw [portTo,dif_pos yes]
+  exact L.same_pent_dest cubic no4 no8 v.2 (by rw [yes.choose_spec];exact w.2)
+    (yes.choose_spec.trans eq.symm)
+
+theorem port_wire {v w : P L} (h : L.J.Adj v w) :
+    L.Wired (v.1,portTo L v w) (w.1,portTo L w v) := by
+  obtain ⟨i,j,e⟩ := h
+  rw [port_exact L cubic no4 no8 e,port_exact L cubic no4 no8 (L.wired_symm e)]
+  exact e
+
+theorem distinct_ports {u v w : P L} (vu : L.J.Adj v u) (vw : L.J.Adj v w) (uw : u≠w) :
+    portTo L v u≠portTo L v w := by
+  intro eq
+  have e := port_wire L cubic no4 no8 vu
+  rw [eq] at e
+  exact uw (Subtype.ext (congrArg Prod.fst (L.wired_unique cubic e (port_wire L cubic no4 no8 vw))))
+
+end
+
+/-- This avoids choosing new wires when splicing pure rings: a pair of adjacent
+pentagons has exactly one connecting wire. -/
+structure Polygon (m : ℕ) where
+  q : Fin (m+1) ↪ P L
+  edge : ∀ i,L.J.Adj (q i) (q (i+1))
+
+namespace Polygon
+variable {m : ℕ} (C : Polygon L m)
+noncomputable def turn (i : Fin (m+1)) := turnAt L (C.q (i-1)) (C.q i) (C.q (i+1))
+
+theorem prev (i : Fin (m+1)) : L.J.Adj (C.q i) (C.q (i-1)) := by simpa using (C.edge (i-1)).symm
+
+private theorem indices (large : 2 ≤ m) (i : Fin (m+1)) : i-1≠i+1 := by
+  intro eq
+  have two : (0 : Fin (m+1))=1+1 := by
+    have e := congrArg (fun t => t-i+1) eq
+    convert e using 1 <;> abel
+  have ar := congrArg Fin.val two
+  simp [Fin.val_add,Nat.mod_eq_of_lt (show 1 < m+1 by omega),Nat.mod_eq_of_lt (show 2 < m+1 by omega)] at ar
+
+theorem realize [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G) (large : 2 ≤ m) {k : ℕ}
+    (attain : Erdos64MixedSpectrum.Attain (count (C.turn L) .adjacent) (count (C.turn L) .distant) 0 k)
+    (size : 3 ≤ k) : cycleGraph k ⊑ G := by
+  let W : Passage L := {
+    m := m
+    q := C.q.trans (Function.Embedding.subtype _)
+    en := fun i => portTo L (C.q i) (C.q (i-1))
+    ex' := fun i => portTo L (C.q i) (C.q (i+1))
+    ne := fun i => distinct_ports L cubic no4 no8 (C.prev L i) (C.edge i) (C.q.injective.ne (indices large i))
+    wire := fun i => by simpa using port_wire L cubic no4 no8 (C.edge i)
+    regular := fun i no => (no (C.q i).2).elim }
+  have eq : W.turn=C.turn L := by
+    funext i
+    change (L.tile (C.q i).1).turn _ _=_
+    simp only [Tile.turn,if_pos (C.q i).2]
+    rfl
+  have none : count (C.turn L) .central=0 := by
+    simp only [count,card_eq_zero,filter_eq_empty_iff]
+    intro i _
+    unfold turn turnAt pentKind;split <;> decide
+  exact W.lift ⟨by rw [eq],by rw [eq],by rw [eq,none]⟩ attain size
+
+theorem possible (i : Fin (m+1)) : C.turn L i=.adjacent ∨ C.turn L i=.distant := by
+  unfold turn turnAt pentKind;split <;> simp
+
+theorem counts : count (C.turn L) .adjacent+count (C.turn L) .distant=m+1 := by
+  have n : count (C.turn L) .central=0 := by
+    simp only [count,card_eq_zero,filter_eq_empty_iff]
+    intro i _;rcases C.possible L i with a|b <;> simp_all
+  have total' := total (C.turn L)
+  omega
+
+theorem six_rigid [Fintype V] [DecidableRel G.Adj] {D : Polygon L 5}
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (no16 : ¬cycleGraph 16 ⊑ G) (few : count (D.turn L) .distant≤4) :
+    ∀ i,D.turn L i=.adjacent := by
+  have zero : count (D.turn L) .distant=0 := by
+    by_contra someB
+    exact no16 (D.realize L cubic no4 no8 (by decide) (pure_six (D.counts L) few someB) (by decide))
+  have miss : ∀ i,D.turn L i≠.distant := by simpa [count] using zero
+  intro i;exact (D.possible L i).resolve_right (miss i)
+
+theorem no_eight [Fintype V] [DecidableRel G.Adj] {D : Polygon L 7}
+    (cubic : ∀ x,G.degree x=3) (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+    (no16 : ¬cycleGraph 16 ⊑ G) (no32 : ¬cycleGraph 32 ⊑ G)
+    (few : count (D.turn L) .distant≤4) : False := by
+  rcases pure_eight (D.counts L) few with a|b
+  exacts [no16 (D.realize L cubic no4 no8 (by decide) a (by decide)),
+    no32 (D.realize L cubic no4 no8 (by decide) b (by decide))]
+
+end Polygon
+
+theorem square_free [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G) : SquareFree L.J := by
+  intro a b s t ne as' bs at' bt
+  exact Subtype.ext (L.square cubic no8 no16 a.2 b.2 s.2 t.2 (fun h => ne (Subtype.ext h)) as' bs at' bt)
+
+end Erdos64PentagonPolygons
+
+
+/- Read a partition given by the reduction's raw labels as a graph layout,
+retaining the supplied port coordinates. -/
+namespace Erdos64LabeledLayout
+open SimpleGraph Function Erdos64MixedNetwork Erdos64DyadFactor Erdos64DyadFactor.Node
+variable {Q V : Type*} {G : SimpleGraph V}
+
+private def thetaPoint (u v : V) (f : Fin 5 ↪ V) : Node → V
+  | .pole false => u
+  | .pole true => v
+  | .mid => f 0
+  | .side false false => f 1
+  | .side false true => f 2
+  | .side true false => f 3
+  | .side true true => f 4
+
+private theorem theta_piece (f : Fin 5 ↪ V) (u v : V) (uv : u≠v)
+    (hu : u∉Set.range f) (hv : v∉Set.range f)
+    (u0 : G.Adj u (f 0)) (v0 : G.Adj v (f 0))
+    (u1 : G.Adj u (f 1)) (e12 : G.Adj (f 1) (f 2)) (v2 : G.Adj (f 2) v)
+    (u3 : G.Adj u (f 3)) (e34 : G.Adj (f 3) (f 4)) (v4 : G.Adj (f 4) v) :
+    ∃ T : Tile G, ¬T.isPent ∧ (∀ i,T.point i=f i) ∧ T.carrier=insert u (insert v (Set.range f)) := by
+  let g := thetaPoint u v f
+  have en (i : Fin 5) : g (port (numbering i))=f i := by fin_cases i <;> rfl
+  have classify (n : Node) : n=pole false ∨ n=pole true ∨ ∃ i : Fin 5,n=port (numbering i) := by
+    cases n with
+    | mid => exact .inr (.inr ⟨0,rfl⟩)
+    | pole b => cases b <;> simp
+    | side w b => exact .inr (.inr ⟨portIndex (some (w,b)),by cases w <;> cases b <;> rfl⟩)
+  have au (i : Fin 5) : u≠f i := fun e => hu ⟨i,e.symm⟩
+  have av (i : Fin 5) : v≠f i := fun e => hv ⟨i,e.symm⟩
+  let e : Node ↪ V := ⟨g,by
+    intro x y eq
+    rcases classify x with rfl|rfl|⟨i,rfl⟩ <;> rcases classify y with rfl|rfl|⟨j,rfl⟩
+    · rfl
+    · exact (uv eq).elim
+    · rw [en] at eq;exact (au _ eq).elim
+    · exact (uv eq.symm).elim
+    · rfl
+    · rw [en] at eq;exact (av _ eq).elim
+    · rw [en] at eq;exact (au _ eq.symm).elim
+    · rw [en] at eq;exact (av _ eq.symm).elim
+    · rw [en,en] at eq;rw [f.injective eq]⟩
+  have midEdge (b : Bool) : G.Adj (e (pole b)) (e mid) := by cases b;exacts [u0,v0]
+  have tip (w b : Bool) : G.Adj (e (pole b)) (e (side w b)) := by
+    cases w <;> cases b;exacts [u1,v2.symm,u3,v4.symm]
+  have arm (w i j : Bool) (diff : i≠j) : G.Adj (e (side w i)) (e (side w j)) := by
+    cases i <;> cases j <;> try contradiction
+    · cases w;exacts [e12,e34]
+    · cases w;exacts [e12.symm,e34.symm]
+  let T : Tile G := .theta e (by
+    intro x y h;cases x <;> cases y <;> simp only [Edge] at h <;> try contradiction
+    · exact (midEdge _).symm
+    · exact midEdge _
+    · cases h;exact tip _ _
+    · cases h;exact (tip _ _).symm
+    · obtain ⟨rfl,d⟩ := h;exact arm _ _ _ d)
+  refine ⟨T,by exact id,en,?_⟩
+  ext x;constructor
+  · rintro ⟨n,rfl⟩;rcases classify n with rfl|rfl|⟨i,rfl⟩
+    exacts [.inl rfl,.inr (.inl rfl),.inr (.inr ⟨i,(en i).symm⟩)]
+  · rintro (rfl|rfl|⟨i,rfl⟩);exacts [⟨pole false,rfl⟩,⟨pole true,rfl⟩,⟨_,en i⟩]
+
+/-- The two layout presentations agree on which pieces are pentagons and
+on the physical vertex at every labeled port. -/
+theorem read (p : Q → Bool) (f : Q → Fin 5 ↪ V) (s : Q → Set V)
+    (cover : ∀ x,∃ q,x∈s q) (apart : ∀ q r,q≠r → Disjoint (s q) (s r))
+    (ps : ∀ q,p q=true → ∃ c : (cycleGraph 5).Copy G,(∀ i,c i=f q i) ∧ s q=Set.range c ∧
+        ∀ d : (cycleGraph 5).Copy G,Set.range d≠Set.range c → Disjoint (Set.range c) (Set.range d))
+    (ds : ∀ q,p q=false → ∃ u v,u≠v ∧ u∉Set.range (f q) ∧ v∉Set.range (f q) ∧
+        s q=insert u (insert v (Set.range (f q))) ∧ G.Adj u (f q 0) ∧ G.Adj v (f q 0) ∧
+        G.Adj u (f q 1) ∧ G.Adj (f q 1) (f q 2) ∧ G.Adj (f q 2) v ∧
+        G.Adj u (f q 3) ∧ G.Adj (f q 3) (f q 4) ∧ G.Adj (f q 4) v) :
+    ∃ L : Layout Q G, (∀ q,(L.tile q).isPent ↔ p q=true) ∧
+      (∀ q i,(L.tile q).point i=f q i) ∧ ∀ q,(L.tile q).carrier=s q := by
+  classical
+  have pieces (q : Q) : ∃ T : Tile G,(T.isPent ↔ p q=true) ∧ (∀ i,T.point i=f q i) ∧ T.carrier=s q := by
+    cases e : p q with
+    | true => obtain ⟨c,atPort,carrier,iso⟩ := ps q e
+              exact ⟨.pent c iso,by simp [Tile.isPent],atPort,carrier.symm⟩
+    | false => obtain ⟨u,v,ne,hu,hv,carrier,a,b,c,d,e',f',g,h⟩ := ds q e
+               obtain ⟨T,nt,ports,eq⟩ := theta_piece _ u v ne hu hv a b c d e' f' g h
+               exact ⟨T,by simp [nt],ports,eq.trans carrier.symm⟩
+  choose T flag ports eq using pieces
+  let L : Layout Q G := ⟨T,fun q r d => by rw [eq,eq];exact apart q r d,by
+    intro x;obtain ⟨q,h⟩ := cover x;exact ⟨q,by rw [eq];exact h⟩⟩
+  exact ⟨L,flag,ports,eq⟩
+end Erdos64LabeledLayout
+
+
+/- Ordinary triangles of isolated pentagons and compatible outgoing wire marks. -/
+namespace Erdos64TriangleRouting
+open SimpleGraph Function Finset Erdos64MixedNetwork Erdos64MixedPieces Erdos64MixedRings
+open Erdos64MixedSpectrum Erdos64ResetWalk Erdos64CrownOverlap Erdos64PentagonPolygons
+variable {Q V : Type*} {G : SimpleGraph V} {L : Layout Q G}
+
+/-- Three distinct pentagons connected in a triangle, with adjacent ports at each. -/
+structure Triangle (L : Layout Q G) extends Polygon L 2 where
+  ordinary : ∀ i,toPolygon.turn L i=.adjacent
+
+namespace Triangle
+variable (T : Triangle L)
+def vertices : Set (P L) := Set.range T.q
+
+private theorem neighbor (i j : Fin 3) (neq : i≠j) : L.J.Adj (T.q i) (T.q j) := by
+  have directions : ∀ a b : Fin 3,a≠b → b=a+1 ∨ a=b+1 := by decide
+  rcases directions i j neq with rfl|rfl;exacts [T.edge i,(T.edge j).symm]
+
+theorem adjacent {x y : P L} (hx : x∈T.vertices) (hy : y∈T.vertices) (ne : x≠y) : L.J.Adj x y := by
+  obtain ⟨i,rfl⟩ := hx;obtain ⟨j,rfl⟩ := hy
+  exact T.neighbor i j (fun e => ne (congrArg T.q e))
+
+private theorem third {x y : P L} (hx : x∈T.vertices) (hy : y∈T.vertices) :
+    ∃ z∈T.vertices,z≠x ∧ z≠y := by
+  obtain ⟨i,rfl⟩ := hx;obtain ⟨j,rfl⟩ := hy
+  have free : ∀ i j : Fin 3,∃ k : Fin 3,k≠i ∧ k≠j := by decide
+  obtain ⟨k,ki,kj⟩ := free i j
+  exact ⟨_,⟨k,rfl⟩,T.q.injective.ne ki,T.q.injective.ne kj⟩
+
+/-- In a square-free graph two triangles sharing an edge have the same third vertex. -/
+theorem two_shared (S : Triangle L) (sq : SquareFree L.J) {x y : P L} (ne : x≠y)
+    (tx : x∈T.vertices) (ty : y∈T.vertices) (sx : x∈S.vertices) (sy : y∈S.vertices) :
+    T.vertices=S.vertices := by
+  have subset (A B : Triangle L) (ax : x∈A.vertices) (ay : y∈A.vertices)
+      (bx : x∈B.vertices) (by' : y∈B.vertices) : A.vertices⊆B.vertices := by
+    intro z az
+    by_cases zx : z=x
+    · exact zx ▸ bx
+    by_cases zy : z=y
+    · exact zy ▸ by'
+    obtain ⟨w,bw,wx,wy⟩ := B.third bx by'
+    have eq := sq ne (A.adjacent ax az (Ne.symm zx)) (A.adjacent ay az (Ne.symm zy))
+      (B.adjacent bx bw wx.symm) (B.adjacent by' bw wy.symm)
+    exact eq ▸ bw
+  exact Set.Subset.antisymm (subset T S tx ty sx sy) (subset S T sx sy tx ty)
+
+section
+variable [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G)
+
+include cubic no4 no8 in
+private noncomputable def passage (r : Fin 3) : Passage L where
+  m := 2
+  q := ⟨fun i => (T.q (r+i)).1,fun i j e => add_left_cancel (T.q.injective (Subtype.ext e))⟩
+  en i := portTo L (T.q (r+i)) (T.q (r+i-1))
+  ex' i := portTo L (T.q (r+i)) (T.q (r+i+1))
+  ne i := distinct_ports L cubic no4 no8 (T.toPolygon.prev L _) (T.edge _) (T.q.injective.ne
+    (by
+      have neq : ∀ k : Fin 3,k-1≠k+1 := by decide
+      exact neq (r+i)))
+  wire i := by
+    have e := port_wire L cubic no4 no8 (T.edge (r+i))
+    change L.Wired ((T.q (r+i)).1,portTo L (T.q (r+i)) (T.q (r+i+1)))
+      ((T.q (r+(i+1))).1,portTo L (T.q (r+(i+1))) (T.q (r+(i+1)-1)))
+    simpa only [←add_assoc,add_sub_cancel_right] using e
+  regular i h := (h (T.q (r+i)).2).elim
+
+private theorem passage_turn (r i : Fin 3) : (T.passage cubic no4 no8 r).turn i=.adjacent := by
+  change (L.tile (T.q (r+i)).1).turn _ _=_
+  simp only [Tile.turn,if_pos (T.q (r+i)).2]
+  exact T.ordinary (r+i)
+
+include cubic no4 no8 in
+/-- A single shared pentagon gives an actual sixteen-cycle. Cut the two
+triangles there, take four exterior vertices on one side and seven on the
+other, and use all five vertices of the shared pentagon. -/
+theorem singleton_cycle (S : Triangle L) {x : P L} (tx : x∈T.vertices) (sx : x∈S.vertices)
+    (only : ∀ y,y∈T.vertices → y∈S.vertices → y=x) : cycleGraph 16 ⊑ G := by
+  obtain ⟨r,rx⟩ := tx;obtain ⟨s,sx⟩ := sx
+  let W := T.passage cubic no4 no8 r;let Z := S.passage cubic no4 no8 s
+  have gate : W.q 0=Z.q 0 := by
+    change (T.q (r+0)).1=(S.q (s+0)).1;rw [add_zero,add_zero,rx,sx]
+  have apart (i : Fin 2) (j : Fin 2) : W.q i.succ≠Z.q j.succ := by
+    intro e
+    have eq : T.q (r+i.succ)=S.q (s+j.succ) := Subtype.ext e
+    have back := only _ ⟨r+i.succ,rfl⟩ ⟨s+j.succ,eq.symm⟩
+    have impossible := T.q.injective (back.trans rx.symm)
+    exact Fin.succ_ne_zero i (add_left_cancel (show r+i.succ=r+0 by rw [add_zero];exact impossible))
+  have tail (A : Triangle L) (t : Fin 3) :
+      (fun i : Fin 2 => (A.passage cubic no4 no8 t).turn i.succ)=fun _ => .adjacent := by
+    funext i;exact A.passage_turn cubic no4 no8 t i.succ
+  have costs (A : Triangle L) (u : Fin 3) (k : ℕ) (ok : Attain 2 0 0 k) :
+      let t := fun i : Fin 2 => (A.passage cubic no4 no8 u).turn i.succ
+      Attain (count t .adjacent) (count t .distant) (count t .central) k := by
+    dsimp only;rw [tail];simpa [count] using ok
+  exact Erdos64SingleSplice.ordinary_splice_of_costs (n:=4) (r:=7) W Z cubic
+    (by change 1≤2;decide) (by change 1≤2;decide) (T.passage_turn cubic no4 no8 r 0)
+    (S.passage_turn cubic no4 no8 s 0) gate apart (costs T r 4 ⟨0,by decide,0,by decide,rfl⟩)
+    (costs S s 7 ⟨1,by decide,0,by decide,rfl⟩)
+
+include cubic no4 no8 in
+/-- Ordinary triangles are vertex-disjoint unless their supports coincide. -/
+theorem supports_disjoint (S : Triangle L) (no16 : ¬cycleGraph 16 ⊑ G) (different : T.vertices≠S.vertices) :
+    Disjoint T.vertices S.vertices := by
+  apply Set.disjoint_left.mpr;intro x tx sx
+  apply no16 (T.singleton_cycle cubic no4 no8 S tx sx ?_)
+  intro y ty sy;by_contra ne
+  exact different (T.two_shared S (square_free L cubic no8 no16) (Ne.symm ne) tx ty sx sy)
+
+end
+end Triangle
+
+/-- A support has room for a new edge when two of its vertices are free. -/
+def Room (U : Q → Prop) (T : Triangle L) :=
+  ∃ x∈T.vertices,∃ y∈T.vertices,x≠y ∧ ¬U x.1 ∧ ¬U y.1
+
+/-- Pick an unordered edge once per triangle support. Different cyclic
+parameterizations therefore remove the same port pair. -/
+theorem triangle_mask [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G) (no16 : ¬cycleGraph 16 ⊑ G)
+    (U : Q → Prop) (room : ∀ T : Triangle L, Room U T) :
+    ∃ M : Erdos64PentagonMatching.Mask L, (∀ q i, M.deleted (q,i) → ¬U q) ∧
+      ∀ T : Triangle L,∃ i : Fin 3,M.deleted ((T.q i).1,portTo L (T.q i) (T.q (i+1))) := by
+  classical
+  let I := {v : Set (P L) // ∃ T : Triangle L,T.vertices=v}
+  have pick (v : I) : ∃ x∈v.1,∃ y∈v.1,x≠y ∧ ¬U x.1 ∧ ¬U y.1 := by
+    obtain ⟨T,eq⟩ := v.2;rw [←eq];exact room T
+  choose a ha b hb diff fa fb using pick
+  have same {v w : I} {x : P L} (vx : x∈v.1) (wx : x∈w.1) : v=w := by
+    obtain ⟨T,te⟩ := v.2;obtain ⟨S,se⟩ := w.2
+    apply Subtype.ext;by_contra ne
+    have different : T.vertices≠S.vertices := by simpa only [te,se] using ne
+    exact Set.disjoint_left.mp (T.supports_disjoint cubic no4 no8 S no16 different)
+      (te ▸ vx) (se ▸ wx)
+  let removed (q : Q) (p : Fin 5) := ∃ v : I, ∃ x y : P L,
+    ((x=a v ∧ y=b v) ∨ (x=b v ∧ y=a v)) ∧ x.1=q ∧ portTo L x y=p
+  have free {q p} (h : removed q p) : ¬U q := by
+    obtain ⟨v,x,y,⟨rfl,rfl⟩|⟨rfl,rfl⟩,rfl,_⟩ := h;exacts [fa v,fb v]
+  let M : Erdos64PentagonMatching.Mask L := {
+    deleted := fun z => removed z.1 z.2
+    pent := by rintro z ⟨v,x,y,_,eq,_⟩;rw [←eq];exact x.2
+    unique := by
+      rintro q i j ⟨v,x,y,e,hx,wi⟩ ⟨w,z,t,h,hz,wj⟩
+      obtain rfl : x=z := Subtype.ext (hx.trans hz.symm)
+      have mem (s : I) (k l : P L) (hl : k=a s ∧ l=b s ∨ k=b s ∧ l=a s) : k∈s.1 :=
+        hl.elim (fun h => h.1 ▸ ha s) (fun h => h.1 ▸ hb s)
+      obtain rfl := same (mem v x y e) (mem w x t h)
+      have eq : y=t := by rcases e with e|e <;> rcases h with h|h <;> have n:=diff v <;> grind
+      subst t;exact wi.symm.trans wj }
+  refine ⟨M,fun _ _ h => free h,?_⟩
+  intro T
+  let v : I := ⟨T.vertices,T,rfl⟩
+  obtain ⟨i,ei⟩ := (show a v∈T.vertices from ha v)
+  obtain ⟨j,ej⟩ := (show b v∈T.vertices from hb v)
+  have ne : i≠j := fun e => diff v (ei.symm.trans ((congrArg T.q e).trans ej))
+  have order : ∀ i j : Fin 3,i≠j → j=i+1 ∨ i=j+1 := by decide
+  rcases order i j ne with rfl|rfl
+  · exact ⟨i,v,T.q i,T.q (i+1),.inl ⟨ei,ej⟩,rfl,rfl⟩
+  · exact ⟨j,v,T.q j,T.q (j+1),.inr ⟨ej,ei⟩,rfl,rfl⟩
+
+end Erdos64TriangleRouting
+
+
+/- Read and write the triangle with the exact port labels used by the reduction. -/
+namespace Erdos64TriangleRouting
+open SimpleGraph Erdos64MixedNetwork Erdos64MixedPieces Erdos64MixedRings Erdos64PentagonPolygons
+variable {Q V : Type*} {G : SimpleGraph V} {L : Layout Q G}
+
+def Raw (G : SimpleGraph V) (p : Q → Bool) (f : Q → Fin 5 ↪ V)
+    (q : Fin 3 ↪ Q) (a b : Fin 3 → Fin 5) :=
+  ∀ i,p (q i)=true ∧ a i≠b i ∧ (b i-a i=1 ∨ b i-a i=4) ∧
+      G.Adj (f (q i) (b i)) (f (q (i+1)) (a (i+1)))
+
+variable [Fintype V] [DecidableRel G.Adj] (cubic : ∀ x,G.degree x=3)
+    (no4 : ¬cycleGraph 4 ⊑ G) (no8 : ¬cycleGraph 8 ⊑ G) (p : Q → Bool) (f : Q → Fin 5 ↪ V)
+    (flag : ∀ q,(L.tile q).isPent ↔ p q=true) (ports : ∀ q i,(L.tile q).point i=f q i)
+
+include cubic no4 no8 flag ports in
+theorem to_raw (T : Triangle L) :
+    ∃ (q : Fin 3 ↪ Q) (a b : Fin 3 → Fin 5), (∀ i,q i=(T.q i).1) ∧ Raw G p f q a b := by
+  let q := T.q.trans (Function.Embedding.subtype _)
+  let a (i : Fin 3) := portTo L (T.q i) (T.q (i-1))
+  let b (i : Fin 3) := portTo L (T.q i) (T.q (i+1))
+  refine ⟨q,a,b,fun _ => rfl,?_⟩
+  intro i
+  have ne : ∀ k : Fin 3,k-1≠k+1 := by decide
+  have near : b i-a i=1 ∨ b i-a i=4 := by
+    have ordinary : pentKind (a i) (b i)=.adjacent := T.ordinary i
+    by_contra miss;simp [pentKind,miss] at ordinary
+  refine ⟨(flag _).mp (T.q i).2,distinct_ports L cubic no4 no8 (T.toPolygon.prev L _) (T.edge _) (T.q.injective.ne (ne i)),near,?_⟩
+  have w := (port_wire L cubic no4 no8 (T.edge i)).2
+  change G.Adj ((L.tile _).point _) ((L.tile _).point _) at w
+  rw [ports,ports] at w
+  change G.Adj (f (T.q i).1 (b i)) (f (T.q (i+1)).1 (a (i+1)))
+  simpa only [a,b,add_sub_cancel_right] using w
+
+include cubic no4 no8 flag ports in
+theorem of_raw (q : Fin 3 ↪ Q) (a b : Fin 3 → Fin 5) (tr : Raw G p f q a b) :
+    ∃ T : Triangle L, (∀ i,(T.q i).1=q i) ∧ ∀ i,portTo L (T.q i) (T.q (i+1))=b i := by
+  have pent (i : Fin 3) := (flag _).mpr (tr i).1
+  have w (i : Fin 3) : L.Wired (q i,b i) (q (i+1),a (i+1)) := by
+    refine ⟨q.injective.ne (by simp),?_⟩
+    change G.Adj ((L.tile _).point _) ((L.tile _).point _)
+    rw [ports,ports];exact (tr i).2.2.2
+  let C : Polygon L 2 := {
+    q := ⟨fun i => ⟨q i,pent i⟩,fun i j h => q.injective (congrArg Subtype.val h)⟩
+    edge := fun i => ⟨b i,a (i+1),w i⟩ }
+  have out (i : Fin 3) : portTo L (C.q i) (C.q (i+1))=b i := port_exact L cubic no4 no8 (w i)
+  have en (i : Fin 3) : portTo L (C.q i) (C.q (i-1))=a i := by
+    have e := L.wired_symm (w (i-1));rw [sub_add_cancel] at e
+    exact port_exact L cubic no4 no8 e
+  have ordinary (i : Fin 3) : C.turn L i=.adjacent := by
+    change pentKind (portTo L (C.q i) (C.q (i-1))) (portTo L (C.q i) (C.q (i+1)))=_
+    rw [en,out,pentKind,if_pos (tr i).2.2.1]
+  exact ⟨⟨C,ordinary⟩,fun _ => rfl,out⟩
+
+end Erdos64TriangleRouting
+
+open Erdos64TriangleRouting Erdos64MixedNetwork Erdos64PentagonPolygons Erdos64PentagonMatching
+
+theorem OMA.solution : OMA.R_Erdos64_erdos_64_R2_H1_R1_H1_R1_H1_R2_H3_R2_H2_R1_H2_R1.H1 := by
+  intro V Q G _ _ cubic no4 no8 no16 p f s cover apart ps ds tri U enough
+  obtain ⟨L,flag,ports,_⟩ := Erdos64LabeledLayout.read p f s cover apart ps ds
+  have room (T : Triangle L) : Room U T := by
+    obtain ⟨q,a,b,vertices,raw⟩ := to_raw cubic no4 no8 p f flag ports T
+    obtain ⟨i,j,ne,fi,fj⟩ := enough q a b raw
+    exact ⟨T.q i,⟨i,rfl⟩,T.q j,⟨j,rfl⟩,T.q.injective.ne ne,vertices i ▸ fi,vertices j ▸ fj⟩
+  obtain ⟨A,free,hits⟩ := triangle_mask cubic no4 no8 no16 U room
+  refine ⟨fun x i => A.deleted (x,i),fun x i h => ⟨(flag x).mp (A.pent _ h),free x i h⟩,A.unique,?_⟩
+  intro q a b raw
+  obtain ⟨T,eq,labels⟩ := of_raw cubic no4 no8 p f flag ports q a b raw
+  obtain ⟨i,hi⟩ := hits T
+  exact ⟨i,by rwa [eq,labels] at hi⟩
